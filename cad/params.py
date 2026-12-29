@@ -23,7 +23,8 @@ PEG_LEN = 2.7            # peg length below the housing bottom (KS-20 drawing: 2
 SOCKET_SIZE = 60.0       # socket block footprint (= XY stage top); plate 44 sits in the middle
 SWITCH_POCKET = 16.0     # opening above the card; the 3 mm ring around it is the card datum
 CARRIER_FLANGE = 32.0    # card carrier (inserted from below), flange in a counterbore
-CARRIER_FLANGE_T = 3.0
+CARRIER_FLANGE_T = 4.5  # M2.5 socket heads sit in 2.8 mm counterbores from below (1.7 mm PLA left under each head)
+CARRIER_SCREWS = ((13.5, 13.5), (-13.5, -13.5))   # 2x M2.5 x 6 from below into brass inserts in the block (DESIGN 6.2)
 CARD_SCREWS = ((9.5, 9.5), (-9.5, -9.5))    # M2 from below through the card into brass inserts in the ring
 CARD_DOWELS = ((-9.5, 9.5), (9.5, -9.5))    # d2 steel-free (brass / ceramic) pins pressed into the ring
 STAGE_SCREWS = ((25.0, 0.0), (-25.0, 0.0), (0.0, 25.0), (0.0, -25.0))   # M3 from the top into the XY stage
@@ -97,5 +98,10 @@ PRINT_BED = (300.0, 300.0, 300.0)    # conservative usable volume (one nozzle)
 INSERT_M3 = 4.0                      # heat-set brass insert holes (M3: d4.0 x 5.7, M2.5: d3.6, M2: d3.2)
 INSERT_M25 = 3.6
 INSERT_M2 = 3.2
+# fasteners (modeled as head + shank so the interference check sees them; ISO 4762 socket heads)
+SCREW_M2 = (2.0, 3.8, 2.0)            # (shank d, head d, head h)
+SCREW_M25 = (2.5, 4.5, 2.5)
+SCREW_M3 = (3.0, 5.5, 3.0)
+HEAD_RECESS_M25 = (5.0, 2.8)          # counterbore (d, depth) for the carrier screw heads
 HOLE_COMP = 0.10                     # FDM hole compensation applied to the plate cutout coupons (+ per side / 2)
 PLATE_COUPON_CUTOUTS = (14.00, 14.05, 14.10)   # printed plate coupons (FDM holes come out small)

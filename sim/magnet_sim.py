@@ -82,19 +82,29 @@ DEFAULT_LINEAR = LINEAR_HALL[0][0]
 POLARITY = -1          # output change sign for the KS-20 N-pole-down magnet over a top-side sensor
 
 # TMAG5273 ranges (catalogue): A1 +-40 / +-80 mT, A2 +-133 / +-266 mT, 16 bit result registers.
-# Noise and conversion time per axis are PLACEHOLDERS (conservative guesses, not datasheet values),
-# to be replaced by datasheet / measured numbers before ordering.
+# Noise: A1 +-40 uses TI's typical 125 uT rms (XY, 1x averaging, low-power mode); the other ranges
+# are PLACEHOLDERS.  Conversion time: ~25 us per axis at 1x plus ~25 us sequence overhead (XYZ at
+# 1x = 100 us), doubling per averaging step.  Verify against the datasheet before ordering.
 TMAG_RANGES = {  # name: (+-range mT, sigma per conversion at 1x averaging, mT rms)
-    "A1 +-40": (40.0, 0.12),
+    "A1 +-40": (40.0, 0.125),
     "A1 +-80": (80.0, 0.15),
     "A2 +-133": (133.0, 0.25),
     "A2 +-266": (266.0, 0.40),
 }
-TMAG_T_AXIS_1X_MS = 0.05   # assumed conversion time per axis at 1x; doubles per averaging step
-I2C_READ_MS = 0.08         # 1 MHz I2C (Fm+): address + 8 data bytes incl. overhead, assumed
-TMAG_CONFIGS = [  # (label, range, axes, averaging, sample rate Hz, mode)
-    ("press, full travel (A1)", "A1 +-40", "ZXY", 2, 1000, "moving"),
-    ("press, stronger magnet (A1)", "A1 +-80", "ZXY", 2, 1000, "moving"),
+TMAG_T_AXIS_1X_MS = 0.025    # per axis at 1x averaging; doubles per averaging step (1, 2, 4, 8, 16, 32)
+TMAG_T_OVERHEAD_MS = 0.025   # per conversion sequence (wake / settle), so XYZ at 1x = 0.100 ms
+TMAG_AVG = (1, 2, 4, 8, 16, 32)
+# MAG_CH_EN sequences the part supports (register codes 1h..Bh); it converts in this order and has
+# no Z-first XYZ ("ZXY") mode.  Anything else is rejected by --check.
+TMAG_SEQUENCES = ("X", "Y", "XY", "Z", "ZX", "YZ", "XYZ", "XYX", "YXY", "YZY", "XZX")
+# I2C at 1 MHz (Fm+): register-pointer write (address + register, ~20 clocks incl. start/restart)
+# then address + 8 data bytes (81 clocks) = ~0.10 ms per result set
+I2C_READ_MS = 0.10
+TMAG_CONFIGS = [  # (label, range, sequence, averaging, sample rate Hz, mode)
+    # pressing: Z alone (the travel signal; no axis skew), 4x
+    ("press, full travel (A1)", "A1 +-40", "Z", 4, 1000, "moving"),
+    ("press, stronger magnet (A1)", "A1 +-80", "Z", 4, 1000, "moving"),
+    # static wobble point: XYZ, 8x, one loaded window and two unloaded windows (before / after)
     ("wobble static point (A1)", "A1 +-40", "XYZ", 8, 250, "static"),
 ]
 
@@ -157,28 +167,40 @@ def linear_codes(bz, sens_mV, rng, zero, margin):
     return v, np.round(v / lsb), clipped, over_range, lsb
 
 
+def tmag_seq_timing(axes, avg):
+    """(sequence time ms, per-axis conversion midpoint before the end-of-conversion INT, us)"""
+    t_axis = TMAG_T_AXIS_1X_MS * avg
+    t_seq = TMAG_T_OVERHEAD_MS + t_axis * len(axes)
+    mids = {a: -(len(axes) - k - 0.5) * t_axis * 1000 for k, a in enumerate(axes)}
+    return t_seq, mids
+
+
 def tmag_budget(dbz_rest, dbz_bottom, b_max_full, speed):
     rows = []
     for label, rng, axes, avg, rate, mode in TMAG_CONFIGS:
         R, s1 = TMAG_RANGES[rng]
         lsb = 2 * R / 65536
-        t_axis = TMAG_T_AXIS_1X_MS * avg
-        t_set = t_axis * len(axes) + I2C_READ_MS
+        t_seq, mids = tmag_seq_timing(axes, avg)
+        t_set = t_seq + I2C_READ_MS
         sig = s1 / math.sqrt(avg)
         row = {"config": label, "range": rng, "axes": axes, "avg": avg, "rate_Hz": rate,
-               "lsb_uT": lsb * 1e3, "t_set_ms": t_set, "fits_rate": t_set <= 1000 / rate,
-               "sigma_sample_uT": sig * 1e3}
+               "supported": axes in TMAG_SEQUENCES and avg in TMAG_AVG,
+               "lsb_uT": lsb * 1e3, "t_seq_ms": t_seq, "t_set_ms": t_set, "fits_rate": t_set <= 1000 / rate,
+               "axis_mid_before_int_us": mids, "sigma_sample_uT": sig * 1e3}
         if mode == "moving":
             n_win = rate * 0.1 / speed
             sig_diff = math.sqrt(2) * sig / math.sqrt(n_win)
             b_need = b_max_full
             row.update({"samples_per_0p1mm": n_win, "sigma_diff_uT": sig_diff * 1e3,
                         "rel_rest_pct": sig_diff / dbz_rest * 100, "rel_bottom_pct": sig_diff / dbz_bottom * 100,
-                        "axis_skew_um": t_axis * (len(axes) - 1) * speed, "b_need_mT": b_need,
+                        "axis_skew_um": (max(mids.values()) - min(mids.values())) / 1000 * speed, "b_need_mT": b_need,
                         "headroom_pct": (R - b_need) / R * 100})
         else:
             n = rate * A["static_avg_s"]
-            row.update({"samples": n, "sigma_static_uT": sig / math.sqrt(n) * 1e3})
+            s_win = sig / math.sqrt(n)
+            # wobble = loaded window - mean of the two unloaded windows (same length): sqrt(1 + 1/2)
+            row.update({"samples": n, "sigma_static_uT": s_win * 1e3,
+                        "sigma_wobble_uT": s_win * math.sqrt(1.5) * 1e3, "windows_s": A["static_avg_s"]})
         rows.append(row)
     return rows
 
@@ -273,8 +295,10 @@ def main():
     h = 0.01
     S_x = (field_at(mag, (h, 0, zc_rest), s2)[0, 0] - field_at(mag, (-h, 0, zc_rest), s2)[0, 0]) / (2 * h)
     wob["S_x_mT_per_mm"] = float(S_x)
-    sig_static = [r for r in tm if "sigma_static_uT" in r][0]["sigma_static_uT"]
-    wob["lateral_resolution_um"] = sig_static / 1000 / abs(S_x) * 1000
+    st0 = [r for r in tm if "sigma_static_uT" in r][0]
+    sig_static = st0["sigma_static_uT"]
+    # the reported wobble is loaded - mean(unloaded before, after): its noise sets the resolution
+    wob["lateral_resolution_um"] = st0["sigma_wobble_uT"] / 1000 / abs(S_x) * 1000
     wob["dBz_U2_dx0.05_uT"] = float((field_at(mag, (0.05, 0, zc_rest), s2)[0, 2] - field_at(mag, (0, 0, zc_rest), s2)[0, 2]) * 1000)
     res["wobble_U2"] = wob
 
@@ -311,8 +335,12 @@ def main():
     if full["headroom_pct"] < 10:
         fails.append(f"TMAG5273 A1 +-40 mT headroom {full['headroom_pct']:.0f} % at U2 (need >= 10 %)")
     for r in tm:
+        if not r["supported"]:
+            fails.append(f"TMAG config {r['config']}: sequence {r['axes']} / {r['avg']}x is not a TMAG5273 mode")
         if not r["fits_rate"]:
             fails.append(f"TMAG config {r['config']}: {r['t_set_ms']:.2f} ms exceeds the sample period")
+    if abs(tmag_seq_timing("XYZ", 1)[0] - 0.100) > 1e-9:
+        fails.append("TMAG timing model: XYZ at 1x should take 0.100 ms")
     if not (5 < h_tol < 20):
         fails.append(f"height tolerance {h_tol:.1f} um outside 5-20")
     if abs(wob["dx0.05"]) < 3 * sig_static / 1000:
@@ -360,9 +388,11 @@ def main():
              f"(코드 {mt['corners']['strong (rest +tol, bottom +tol)']['bottom_code']:.0f}), 선형 범위 ±{mt['range_mT']:.0f} mT 안. "
              "더 센 자석(다른 KS-20 변형, 1 mm 얇은 판)이면 MT9101ET(같은 SOT-23 자리)로 바꿉니다.")
     L.append("- mT 값은 `코드 → V → (V − 영점)/감도`로 공칭 감도를 써서 냅니다. 카드 교정(높이 계단 지그, U2 TMAG5273의 절대 mT)이 감도를 카드별로 바꿉니다.")
-    L.append("\n## U2 TMAG5273 범위와 잡음 예산 (자리 표시 값)\n")
-    L.append(f"U2 최대 |B| = {b2_max:.1f} mT(모든 사양 모서리). 결과 레지스터 16비트(LSB = 2·범위/65536). 샘플 잡음, 축당 변환 시간({TMAG_T_AXIS_1X_MS} ms × 평균), "
-             f"I²C 읽기 {I2C_READ_MS} ms는 **데이터시트 값이 아닌 보수적 가정**입니다. XYZ는 한 축씩 차례로 변환하므로 축별 시각으로 위치를 보간합니다.\n")
+    L.append("\n## U2 TMAG5273 범위, 순서, 시간, 잡음 예산\n")
+    L.append(f"U2 최대 |B| = {b2_max:.1f} mT(모든 사양 모서리). 결과 레지스터 16비트(LSB = 2·범위/65536). 잡음은 A1 ±40에 TI 대표값 125 µT(1×, XY, 저전력), 다른 범위는 자리 표시 값. "
+             f"변환 시간 = 순서 오버헤드 {TMAG_T_OVERHEAD_MS * 1000:.0f} µs + 축당 {TMAG_T_AXIS_1X_MS * 1000:.0f} µs × 평균(XYZ 1× = 100 µs), "
+             f"I²C 읽기(1 MHz, 레지스터 지정 + 주소와 8바이트) {I2C_READ_MS} ms. 데이터시트로 확정할 값입니다. "
+             "누름은 **Z만**(축 사이 시각 차 없음), 정지점은 **XYZ**입니다. `--check`가 지원하지 않는 순서와 평균을 거부합니다.\n")
     L.append("| 설정 | 범위 | 순서 | 평균 | Hz | LSB µT | 한 세트 ms | 샘플 잡음 µT | 범위 여유 | ΔBz/0.1 mm σ µT | 쉼 대비 | 바닥 대비 |")
     L.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for r in tm:
@@ -370,7 +400,11 @@ def main():
             L.append(f"| {r['config']} | {r['range']} | {r['axes']} | {r['avg']} | {r['rate_Hz']} | {r['lsb_uT']:.1f} | {r['t_set_ms']:.2f} | "
                      f"{r['sigma_sample_uT']:.0f} | {r['headroom_pct']:.0f} % | {r['sigma_diff_uT']:.1f} | {r['rel_rest_pct']:.1f} % | {r['rel_bottom_pct']:.2f} % |")
     st = [r for r in tm if "sigma_static_uT" in r][0]
-    L.append(f"\n- 정지점({st['range']}, 평균 {st['avg']}, {st['rate_Hz']} Hz × {A['static_avg_s']} s = {st['samples']:.0f} 샘플): Bx/By σ ≈ {st['sigma_static_uT']:.1f} µT.")
+    L.append(f"\n- 정지점({st['range']}, {st['axes']}, 평균 {st['avg']}, {st['rate_Hz']} Hz × {A['static_avg_s']} s = {st['samples']:.0f} 세트): 창 하나의 Bx/By σ ≈ {st['sigma_static_uT']:.2f} µT. "
+             f"흔들림 = 하중 창 − 무하중 창 두 개(앞, 뒤, 같은 길이)의 평균이므로 σ × √1.5 ≈ **{st['sigma_wobble_uT']:.2f} µT**.")
+    L.append("- 축 시각: TMAG5273은 MAG_CH_EN 순서대로 한 축씩 변환합니다(지원 순서 " + ", ".join(TMAG_SEQUENCES) + "; Z를 먼저 하는 XYZ는 없음). "
+             "변환 끝 INT 하강을 TIM2로 찍고, 축 k의 변환 가운데 시각 = INT − (n − k − 0.5) × 축 변환 시간으로 그 시각의 위치를 씁니다: " +
+             "; ".join(f"{r['axes']} {r['avg']}× → " + ", ".join(f"{a} {t:.0f} µs" for a, t in r['axis_mid_before_int_us'].items()) for r in tm) + ".")
     L.append("\n## 자기 흔들림 (U2 Bx/By, 쉼 자세; 카메라 없음)\n")
     L.append("| 자석 움직임 | U2 Bx (µT) |")
     L.append("|---|---|")
@@ -379,7 +413,7 @@ def main():
     for t in ("0.5", "1.0", "2.0"):
         L.append(f"| 기울기 {t}° (자석 중심 기준) | {wob['tilt' + t + '_centre'] * 1000:.1f} |")
         L.append(f"| 기울기 {t}° (자석 위 {A['pivot_above_magnet_mm']} mm 축) | {wob['tilt' + t + '_pivot'] * 1000:.1f} |")
-    L.append(f"\n- S_x = {S_x:.3f} mT/mm → 정지점 잡음 {st['sigma_static_uT']:.1f} µT에서 옆밀림 분해능 약 **{wob['lateral_resolution_um']:.1f} µm**(자석 중심 기준, 기울기와 섞임).")
+    L.append(f"\n- S_x = {S_x:.3f} mT/mm → 흔들림 잡음 {st['sigma_wobble_uT']:.2f} µT에서 옆밀림 분해능 약 **{wob['lateral_resolution_um']:.1f} µm**(자석 중심 기준, 기울기와 섞임).")
     L.append(f"- 옆밀림 0.05 mm의 U2 Bz 변화 {wob['dBz_U2_dx0.05_uT']:.2f} µT: 흔들림은 Bz(키보드 값)에 거의 안 보이고 Bx/By에만 보입니다.")
     L.append("- 자석 신호 하나로는 옆밀림과 기울기를 가를 수 없으므로, 페이지는 **자기 흔들림을 µT(Bx/By)와 'S_x로 환산한 자석 등가 옆밀림 µm'**으로만 냅니다. "
              "스템 윗면의 물리적 µm 흔들림은 광학 또는 접촉식 변위 센서가 있어야 합니다(DESIGN 5.4).")

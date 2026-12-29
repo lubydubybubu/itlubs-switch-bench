@@ -4,8 +4,8 @@ Bambu H2D, FDM. STL은 `out/stl/`에 **프린트 방향 그대로**(바닥면 Z 
 
 | 부품 | 재료 | 노즐 mm | 층 mm | 크기 (프린트 방향) mm | 메모 |
 |---|---|---|---|---|---|
-| `made_socket_block` | PLA | 0.4 | 0.1 | 60 × 60 × 10.5 | top face down; card datum = ironed top surface; 6 walls, 40 % gyroid; inserts: 2x M2, 8x M2.5, 4x M3; 2x d2 dowels pressed |
-| `made_card_carrier` | PLA | 0.4 | 0.15 | 32 × 32 × 5.6 | flange on the bed |
+| `made_socket_block` | PLA | 0.4 | 0.1 | 60 × 60 × 10.5 | top face down; card datum = ironed top surface; 6 walls, 40 % gyroid; inserts: 2x M2, 6x M2.5, 4x M3; 2x d2 dowels pressed |
+| `made_card_carrier` | PLA | 0.4 | 0.15 | 32 × 32 × 5.6 | flange on the bed; 2x M2.5 counterbored heads |
 | `made_plate_1p5` | PLA | 0.4 | 0.1 | 44 × 44 × 1.5 | top face on smooth PEI; 15 layers; 4x M2.5 clearance |
 | `made_stub` | PLA | 0.2 | 0.06 | 8 × 8 × 4.4 | top face on smooth PEI (ball contact); cross fit from the coupon set |
 | `made_index_plate` | PLA | 0.4 | 0.15 | 60 × 60 × 12.0 | plate top on the bed, posts up |

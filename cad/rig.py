@@ -79,10 +79,13 @@ def socket_block():
         b = b.cut(cyl_z(1.95, PCB_TOP_Z - 0.1, PCB_TOP_Z + 3, x, y))      # d2 press fit (FDM undersize)
     for x, y in CARD_SCREWS:
         b = b.cut(cyl_z(INSERT_M2, PCB_TOP_Z - 0.1, PCB_TOP_Z + 3.0, x, y))
+        # the M2 heads (d3.8) at 9.5 mm reach 0.3 mm past the 22.2 mm pocket: relief bores under the card
+        b = b.cut(cyl_z(SCREW_M2[1] + 0.6, z0 - 1, PCB_TOP_Z - CARD_T, x, y))
     for sx in (-1, 1):
         for sy in (-1, 1):
             b = b.cut(cyl_z(INSERT_M25, z1 - 5, z1 + 1, sx * 18, sy * 18))       # plate M2.5 inserts
-            b = b.cut(cyl_z(INSERT_M25, z0 - 1, z0 + CARRIER_FLANGE_T + 4.5, sx * 13.5, sy * 13.5))  # carrier
+    for x, y in CARRIER_SCREWS:
+        b = b.cut(cyl_z(INSERT_M25, z0 - 1, z0 + CARRIER_FLANGE_T + 4.5, x, y))  # carrier M2.5 inserts
     for x, y in STAGE_SCREWS:
         b = b.cut(cyl_z(3.4, z0 - 1, z1 + 1, x, y)).cut(cyl_z(6.2, z1 - 3.2, z1 + 1, x, y))
     for x, y in INDEX_POSTS:
@@ -96,24 +99,71 @@ def socket_onepiece():
 
 
 def card_carrier():
-    """Printed card carrier from below: flange in the counterbore (2x M2.5), boss stops 0.2 mm
-    under the card, pocket for the pogo adapter, U2 and the KS-20 peg tips, clearance for the
-    dowel ends and screw heads, cable slot through the floor and a groove to the block groove."""
+    """Printed card carrier from below: flange in the counterbore, held by 2x M2.5 whose heads sit
+    in counterbores in the flange underside (the flange bottom lies flat on the XY stage), boss
+    stops 0.2 mm under the card, pocket for the card connector, U2 and the KS-20 peg tips,
+    clearance for the dowel ends and the card's M2 screw heads, cable slot through the floor and a
+    groove to the block groove."""
     z0 = BASE_TOP_Z + XY_MICRO[2]
     f = CARRIER_FLANGE / 2
     bz = PCB_TOP_Z - CARD_T - 0.2
     b = box(-f, f, -f, f, z0, z0 + CARRIER_FLANGE_T)
     c = CARD_SIZE / 2 - 0.15
     b = b.union(box(-c, c, -c, c, z0 + CARRIER_FLANGE_T, bz))
-    b = b.cut(box(-8, 8, -8, 8, z0 + 1.5, bz + 1))                        # pogo adapter / U2 / pegs
+    b = b.cut(box(-8, 8, -8, 8, z0 + 1.5, bz + 1))                        # card connector / U2 / pegs
     for x, y in CARD_DOWELS + CARD_SCREWS:
         b = b.cut(cyl_z(4.4, z0 + 1.5, bz + 1, x, y))
     b = b.cut(box(-4, 4, -6, -2, z0 - 1, z0 + 2))                         # cable through the floor
     b = b.cut(box(-4, 4, -f - 1, -2, z0 - 1, z0 + 1.0))                   # cable groove under the flange
+    rd, rh = HEAD_RECESS_M25
+    for x, y in CARRIER_SCREWS:
+        b = b.cut(cyl_z(2.8, z0 - 1, z0 + CARRIER_FLANGE_T + 1, x, y))
+        b = b.cut(cyl_z(rd, z0 - 1, z0 + rh, x, y))                          # head counterbore
+    return b
+
+
+def screw(spec, x, y, z_head_bottom, length, head_down=False):
+    """Socket head cap screw: head on z_head_bottom..+h (head_down: head below, shank up)."""
+    d, hd, hh = spec
+    if head_down:                      # inserted from below: head at the bottom, shank upwards
+        return cyl_z(hd, z_head_bottom, z_head_bottom + hh, x, y).union(
+            cyl_z(d, z_head_bottom + hh, z_head_bottom + hh + length, x, y))
+    return cyl_z(hd, z_head_bottom, z_head_bottom + hh, x, y).union(
+        cyl_z(d, z_head_bottom - length, z_head_bottom, x, y))
+
+
+def fasteners():
+    """Every screw of the socket stack: carrier M2.5 (from below, heads recessed in the flange),
+    card M2 (from below, heads in the carrier pocket), plate M2.5 (from the top), stage M3 (from
+    the top, heads in the block counterbores; their threads go into the XY stage, not modeled)."""
+    z0 = BASE_TOP_Z + XY_MICRO[2]
+    z1 = SOCKET_BLOCK_TOP_Z
+    rd, rh = HEAD_RECESS_M25
+    out = {}
+    s = None
+    for x, y in CARRIER_SCREWS:
+        # head bottom 0.3 above the flange underside, M2.5 x 6 into the block insert
+        sc = screw(SCREW_M25, x, y, z0 + rh - SCREW_M25[2], 6.0, head_down=True)
+        s = sc if s is None else s.union(sc)
+    out["buy_screws_carrier_m25"] = s
+    s = None
+    for x, y in CARD_SCREWS:
+        sc = screw(SCREW_M2, x, y, PCB_TOP_Z - CARD_T - SCREW_M2[2], 4.0, head_down=True)   # M2 x 4
+        s = sc if s is None else s.union(sc)
+    out["buy_screws_card_m2"] = s
+    s = None
     for sx in (-1, 1):
         for sy in (-1, 1):
-            b = b.cut(cyl_z(2.8, z0 - 1, z0 + CARRIER_FLANGE_T + 1, sx * 13.5, sy * 13.5))
-    return b
+            sc = screw(SCREW_M25, sx * 18, sy * 18, 0.0, 6.0)                 # M2.5 x 6 through the plate
+            s = sc if s is None else s.union(sc)
+    out["buy_screws_plate_m25"] = s
+    s = None
+    for x, y in STAGE_SCREWS:
+        hb = z1 - 3.2 + 0.1
+        sc = screw(SCREW_M3, x, y, hb, hb - z0)                              # shank down to the block bottom
+        s = sc if s is None else s.union(sc)
+    out["buy_screws_stage_m3"] = s
+    return out
 
 
 def sensor_card():
@@ -345,8 +395,8 @@ def buy_encoder(holder_z0, xs):
 PRINT = {
     "made_plate_1p5": ("PLA", [((1, 0, 0), 180)], 0.10, 0.4, "top face on smooth PEI; 15 layers; 4x M2.5 clearance"),
     "made_socket_block": ("PLA", [((1, 0, 0), 180)], 0.10, 0.4,
-                          "top face down; card datum = ironed top surface; 6 walls, 40 % gyroid; inserts: 2x M2, 8x M2.5, 4x M3; 2x d2 dowels pressed"),
-    "made_card_carrier": ("PLA", [], 0.15, 0.4, "flange on the bed"),
+                          "top face down; card datum = ironed top surface; 6 walls, 40 % gyroid; inserts: 2x M2, 6x M2.5, 4x M3; 2x d2 dowels pressed"),
+    "made_card_carrier": ("PLA", [], 0.15, 0.4, "flange on the bed; 2x M2.5 counterbored heads"),
     "made_index_plate": ("PLA", [((1, 0, 0), 180)], 0.15, 0.4, "plate top on the bed, posts up"),
     "made_spring_clamp": ("PETG", [], 0.10, 0.4, "flat; wire glued in the root groove"),
     "made_tip_holder": ("PLA", [], 0.10, 0.4, "stylus end on the bed; M2 insert (stylus), M3 insert (arm clamp)"),
@@ -450,6 +500,8 @@ def build(spring_angle=0.0):
     P["buy_column_2040"] = (buy_column(), "metal", "buy", 0)
     P["buy_xy_micrometer"] = (buy_xy_micro(), "buy", "buy", -95)
     P["made_main_board"] = (main_board(), "pcb", "pcb", 0)
+    for n, sh in fasteners().items():
+        P[n] = (sh, "metal", "buy", {"buy_screws_carrier_m25": -62, "buy_screws_card_m2": -46}.get(n, 0))
     meta = {"holder_z0": hz0, "loadcell_z0": lc_z0, "strip_x": xs}
     return parts, meta
 
@@ -549,6 +601,15 @@ def checks(parts, meta, poses=True):
         fails.append("plate top/thickness")
     if abs(bb("buy_switch_housing").zmin - (PCB_TOP_Z - PEG_LEN)) > 1e-6:
         fails.append("KS-20 peg length / housing bottom")
+    # carrier seating: flange underside on the XY stage top, every screw head above it
+    z_stage = BASE_TOP_Z + XY_MICRO[2]
+    if abs(bb("made_card_carrier").zmin - z_stage) > 1e-6:
+        fails.append("carrier flange underside not on the XY stage top")
+    for n in ("buy_screws_carrier_m25", "buy_screws_card_m2"):
+        if bb(n).zmin < z_stage + 0.1:
+            fails.append(f"{n}: head reaches below the flange underside (would sit on the stage)")
+    if len(CARRIER_SCREWS) != 2:
+        fails.append("DESIGN 6.2 holds the carrier with 2 M2.5 screws")
     blk = parts["made_socket_block"][0]
     c = CARD_SIZE / 2
     ring_probe = box(-c + 0.5, c - 0.5, -c + 0.5, c - 0.5, PCB_TOP_Z, PCB_TOP_Z + 0.2).cut(
