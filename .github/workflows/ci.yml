@@ -1,0 +1,42 @@
+name: ci
+# Jobs run on the owner's self-hosted runner (labels
+# self-hosted / infra); nothing here uses GitHub-hosted minutes. Python
+# packages go into a job-local venv; KiCad, PlatformIO, node and java are the runner's own.
+# Docs-only changes skip build/test; the secret scan (secrets.yml) has no paths filter.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**/*.md', 'LICENSE']
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  sim:
+    # magnet model (sim/): analytic cross-check + range checks
+    runs-on: [self-hosted, infra]
+    steps:
+      - uses: actions/checkout@v4
+      - name: venv (magpylib, numpy)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q magpylib numpy
+      - name: magnet model (on-axis analytic vs magpylib, sanity bounds, joint tilt inversion recovers synthetic truth, 1D clipping, TMAG timing)
+        working-directory: sim
+        run: ../.venv/bin/python magnet_sim.py --check
+  cad:
+    # CadQuery model (cad/): dimensions in step with DESIGN.md / sim, keep-out distances, no overlaps
+    runs-on: [self-hosted, infra]
+    steps:
+      - uses: actions/checkout@v4
+      - name: venv (cadquery 2.8.0)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q cadquery==2.8.0
+      - name: geometry checks (card at -5.0 mm and insertable from below, 2.0 mm magnet gap, pusher on axis, keep-out distances, all-pair overlaps in 31 poses incl. press/bottom/wobble/transitions, camera line of sight)
+        working-directory: cad
+        run: ../.venv/bin/python rig.py --check

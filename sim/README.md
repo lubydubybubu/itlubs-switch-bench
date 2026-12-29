@@ -17,4 +17,4 @@ python3 magnet_sim.py --check   # CI: 축 위 해석식과 magpylib 비교(0.1 %
                                 #     회전 항 누락 시 가짜 이동 크기, 1D 포화, TMAG 설정의 변환 시간, 그림 없음
 ```
 
-CI(`.github/workflows/ci.yml`의 `switch-bench-sim` 잡)는 `--check`만 돌립니다(magpylib + numpy, 수 초).
+CI(`.github/workflows/ci.yml`의 `sim` 잡)는 `--check`만 돌립니다(magpylib + numpy, 수 초).

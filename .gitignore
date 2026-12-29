@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+# CAD intermediates (render inputs, Blender logs)
+cad/out/parts/
+cad/out/section/
+cad/out/labels_*.json
+cad/out/blender_*.log
+# KiCad local/generated files
+*-backups/
+*.kicad_prl
+fp-info-cache
+_autosave-*
+*.lck
+erc-*.rpt
+drc-*.rpt
+# PlatformIO / node
+.pio/
+node_modules/

@@ -1,0 +1,22 @@
+# itlubs-switch-bench
+
+자석축(홀) 키보드 스위치 한 개를 고정해 놓고 **스트로크, 자성(시작/바닥, B–이동 곡선), 자기 분해능, 같은 모델 스위치 사이의 편차, 스템 흔들림, 키압 곡선**을 재는 벤치입니다. 측정 UI는 웹 페이지(Web Serial) 하나입니다.
+
+설계 문서는 [DESIGN.md](DESIGN.md)입니다. 이 저장소는 지연 측정 보드 저장소(itlubs-latency-bench)의 `hardware/switch-bench`에서 기록째로 옮겨 왔습니다(1단계, 그 저장소의 PR #28). 지연 보드와는 선 몇 가닥(TRIG, MARK, GND)으로만 선택 연결하며 코드는 공유하지 않습니다. 필요한 것은 복사해 옵니다.
+
+```
+DESIGN.md              설계 (원리, 부품, 정확도 예산, 비용)
+sim/                   자석 시뮬레이션 (magpylib), sim/README.md
+cad/                   3D 모델 (CadQuery), STL/STEP, 렌더
+tech-debt-tracker.md   알려진 한계와 후속 작업
+```
+
+## 검사 (CI와 같음)
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install magpylib numpy cadquery==2.8.0
+(cd sim && ../.venv/bin/python magnet_sim.py --check)
+(cd cad && ../.venv/bin/python rig.py --check)
+```
+
+CI(`.github/workflows/ci.yml`)는 오너의 self-hosted 러너에서 돌고, 비밀값 검사(`secrets.yml`, gitleaks)는 모든 푸시에서 돕니다.
