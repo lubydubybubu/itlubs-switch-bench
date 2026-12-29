@@ -1,0 +1,4 @@
+out/parts/
+out/section/
+out/*.log
+out/labels_*.json

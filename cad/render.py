@@ -1,0 +1,156 @@
+"""Blender render of the switch bench (run by render.sh; needs out/ from rig.py).
+
+blender -b -P render.py -- <view> <out.png> <labels.json>
+views: assembly, exploded, closeup
+"""
+import json
+import math
+import os
+import sys
+
+import bpy
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Vector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "out")
+view, png, labels_path = sys.argv[sys.argv.index("--") + 1:][:3]
+
+LABELS = {
+    "assembly": {
+        "buy_motor_nema11": "Z motor (NEMA11)", "buy_stage_body": "Z stage, 1 mm lead",
+        "buy_column_2040": "2040 column", "buy_loadcell_500g": "load cell 500 g",
+        "buy_as5311_strip": "AS5311 strip", "buy_as5311_head": "AS5311 head (>=40 mm)",
+        "buy_usb_microscope": "USB microscope 30 deg (front)", "made_index_plate": "manual angle index (30 deg)",
+        "made_socket_block": "socket block + 1.5 mm plate", "buy_xy_micrometer": "XY micrometer stage",
+        "buy_mcu_nucleo": "NUCLEO-G474RE + carrier", "made_spring_clamp": "PhBr spring clamp",
+    },
+    "exploded": {
+        "made_plate_1p5": "plate 1.5 mm, 14.00 cutout", "made_sensor_card": "sensor card (TMAG5170)",
+        "made_socket_block": "socket block", "made_card_carrier": "card carrier (from below)",
+        "buy_switch_housing": "switch housing",
+        "buy_magnet_d3x2": "stem magnet (assumed D3x2)", "made_stub": "stub (resin)",
+        "buy_ruby_ball": "ruby ball d2", "made_tip_holder": "tip holder", "buy_loadcell_500g": "load cell",
+        "made_enc_arm": "encoder arm", "buy_ext_rod_d8": "extension rod d8",
+        "made_carriage_bracket": "carriage bracket", "buy_xy_micrometer": "XY micrometer stage",
+    },
+    "closeup": {
+        "buy_magnet_d3x2": "magnet (rest)", "buy_sensor_tmag5170": "Hall sensor, PCB top -5.0 mm",
+        "made_plate_1p5": "plate top = Z0", "made_stub": "stub", "buy_ruby_ball": "ruby ball",
+        "made_sensor_card": "sensor card", "made_socket_block": "socket block",
+        "made_tip_holder": "tip holder", "buy_switch_stem": "stem",
+        "made_card_carrier": "card carrier (from below)", "made_index_plate": "index plate",
+    },
+}
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+meta = json.load(open(os.path.join(OUT, "parts", "render.json")))
+
+
+def import_stl(path):
+    if hasattr(bpy.ops.wm, "stl_import"):
+        try:
+            bpy.ops.wm.stl_import(filepath=path)
+            return bpy.context.selected_objects[0]
+        except Exception:
+            pass
+    bpy.ops.import_mesh.stl(filepath=path)
+    return bpy.context.selected_objects[0]
+
+
+def material(name, rgb, rough=0.45, metal=0.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*rgb, 1)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    return m
+
+
+objs = {}
+src = os.path.join(OUT, "section" if view == "closeup" else "parts")
+for fn in sorted(os.listdir(src)):
+    if not fn.endswith(".stl"):
+        continue
+    n = fn[:-4]
+    info = meta[n]
+    if view == "exploded" and info["explode_dz"] == 0 and n not in ("made_plate_1p5", "buy_as5311_strip"):
+        continue
+    if view == "exploded" and n in ("buy_as5311_strip", "made_strip_bracket"):
+        continue
+    o = import_stl(os.path.join(src, fn))
+    o.name = n
+    metal = 0.6 if info["color"] in ([0.72, 0.74, 0.78], [0.45, 0.47, 0.52]) else 0.0
+    o.data.materials.append(material(n, info["color"], 0.35 if metal else 0.5, metal))
+    if view == "exploded":
+        o.location.z += info["explode_dz"] * 1.1
+        o.location.x += info.get("explode_dx", 0)
+    objs[n] = o
+    for p in o.data.polygons:
+        p.use_smooth = False
+
+# camera
+cam_data = bpy.data.cameras.new("cam")
+cam = bpy.data.objects.new("cam", cam_data)
+scene.collection.objects.link(cam)
+scene.camera = cam
+if view == "assembly":
+    target, dist, el, az, lens = Vector((15, 10, 110)), 820, 24, -50, 50
+elif view == "exploded":
+    target, dist, el, az, lens = Vector((10, 10, 115)), 900, 14, -40, 50
+else:
+    target, dist, el, az, lens = Vector((0, 0, 5)), 150, 10, -90, 60
+cam_data.lens = lens
+cam_data.clip_start = 1
+cam_data.clip_end = 5000
+e, a = math.radians(el), math.radians(az)
+cam.location = target + Vector((dist * math.cos(e) * math.cos(a), dist * math.cos(e) * math.sin(a), dist * math.sin(e)))
+cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+
+# light
+world = bpy.data.worlds.new("w")
+scene.world = world
+world.use_nodes = True
+world.node_tree.nodes["Background"].inputs[0].default_value = (0.92, 0.93, 0.95, 1)
+world.node_tree.nodes["Background"].inputs[1].default_value = 0.55
+for loc, energy in (((400, -500, 700), 2.6), ((-500, -200, 300), 0.9)):
+    ld = bpy.data.lights.new("sun", "SUN")
+    ld.energy = energy
+    lo = bpy.data.objects.new("sun", ld)
+    lo.location = loc
+    lo.rotation_euler = (Vector((0, 0, 0)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(lo)
+
+scene.render.engine = "CYCLES"
+scene.cycles.device = "CPU"
+scene.cycles.samples = 96
+scene.cycles.use_denoising = False   # distro Blender builds may lack OpenImageDenoise
+scene.cycles.max_bounces = 4
+scene.render.resolution_x = 1600
+scene.render.resolution_y = 1100 if view != "closeup" else 1000
+scene.render.film_transparent = False
+scene.view_settings.view_transform = "Standard"
+scene.render.filepath = png
+bpy.ops.render.render(write_still=True)
+
+LABEL_AT = {"closeup": {"made_plate_1p5": (18, 0, -0.75), "made_socket_block": (19, 0, -9),
+                        "made_sensor_card": (9, 0, -5.8), "buy_sensor_tmag5170": (0, 0, -4.45),
+                        "buy_switch_housing": (-6.5, 0, 3), "made_card_carrier": (12, 0, -11)}}
+LABELS["closeup"]["buy_switch_housing"] = "switch housing"
+
+# label anchors (pixel coords of each labelled part's bounding-box centre)
+anchors = {}
+W, H = scene.render.resolution_x, scene.render.resolution_y
+for n, text in LABELS[view].items():
+    o = objs.get(n)
+    if not o:
+        continue
+    bb = [o.matrix_world @ Vector(c) for c in o.bound_box]
+    c = sum(bb, Vector()) / 8
+    if n in LABEL_AT.get(view, {}):
+        c = Vector(LABEL_AT[view][n])
+    p = world_to_camera_view(scene, cam, c)
+    anchors[n] = {"text": text, "x": p.x * W, "y": (1 - p.y) * H}
+json.dump(anchors, open(labels_path, "w"), indent=1)

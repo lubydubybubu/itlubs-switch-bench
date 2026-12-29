@@ -1,0 +1,791 @@
+{
+ "assumptions": {
+  "magnet": "NdFeB cylinder, axially magnetised, N up (Bz > 0 at the sensor)",
+  "Br_T": 1.32,
+  "diameter_mm": 3.0,
+  "height_mm": 2.0,
+  "travel_mm": 4.0,
+  "gap_bottom_mm": 2.0,
+  "pivot_above_magnet_mm": 6.0,
+  "pcb_mm": 1.6,
+  "adc_bits": 12,
+  "adc_vref_V": 3.3,
+  "sensor_noise_mT_rms": 0.05,
+  "L_top_above_magnet_centre_mm": 12.25,
+  "camera_sigma_um": 1.0,
+  "cal_rel_sigma": 0.03,
+  "press_speed_mm_s": 0.5,
+  "static_avg_s": 0.2,
+  "target_rel_pct": 1.0
+ },
+ "variants": {
+  "nominal D3x2 N45 gap2.0": {
+   "D_mm": 3.0,
+   "H_mm": 2.0,
+   "Br_T": 1.32,
+   "gap_bottom_mm": 2.0,
+   "B_rest_mT": 8.401593280733422,
+   "B_bottom_mT": 89.97725719556934,
+   "dBz_per_0p1mm_first_mT": 0.3623609198369877,
+   "dBz_per_0p1mm_last_mT": 7.220265792602504,
+   "dBz_per_0p1mm_min_mT": 0.3623609198369877,
+   "dBz_per_0p1mm_max_mT": 7.220265792602504,
+   "lateral": {
+    "rest": {
+     "dx0.05": {
+      "Bx": 0.08807687918987478,
+      "dBz": -0.0012226605547471792
+     },
+     "dx0.10": {
+      "Bx": 0.1760906465289878,
+      "dBz": -0.004889350874572429
+     },
+     "dx0.20": {
+      "Bx": 0.3516770073275107,
+      "dBz": -0.01953676360586165
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.06860215077667607,
+      "Bx_about_pivot": -0.25279283003661646,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.1372012340707584,
+      "Bx_about_pivot": -0.5037929650842901,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.20579412619895288,
+      "Bx_about_pivot": -0.7512336718135028,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.03513736306121196,
+     "dBz_rel_per_10um_height_pct": -0.4182226142961376,
+     "two_sensor_cond_mm_deg": 276.88442668738776,
+     "two_sensor_J": [
+      [
+       1.7609064652898778,
+       -0.06860215077667607
+      ],
+      [
+       0.7875389447764136,
+       -0.038325627463372584
+      ]
+     ],
+     "Bx_per_mm": 1.7609064652898778,
+     "Bx_per_deg_centre": -0.06860215077667607
+    },
+    "bottom": {
+     "dx0.05": {
+      "Bx": 1.8991176278179593,
+      "dBz": -0.04918686586516685
+     },
+     "dx0.10": {
+      "Bx": 3.7940287898475438,
+      "dBz": -0.1966334097036082
+     },
+     "dx0.20": {
+      "Bx": 7.5544403833051685,
+      "dBz": -0.7847052564401622
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.4192338192738305,
+      "Bx_about_pivot": -4.390299154890216,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.839352970901479,
+      "Bx_about_pivot": -8.733767913212919,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -1.261243982413901,
+      "Bx_about_pivot": -12.98223392281948,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.7560067693596295,
+     "dBz_rel_per_10um_height_pct": -0.8402198432392946,
+     "two_sensor_cond_mm_deg": 366.20297216220706,
+     "two_sensor_J": [
+      [
+       37.94028789847543,
+       -0.41923381927383063
+      ],
+      [
+       8.697967535210083,
+       -0.20517567281699714
+      ]
+     ],
+     "Bx_per_mm": 37.94028789847543,
+     "Bx_per_deg_centre": -0.41923381927383063
+    }
+   }
+  },
+  "close  D3x2 N45 gap1.0": {
+   "D_mm": 3.0,
+   "H_mm": 2.0,
+   "Br_T": 1.32,
+   "gap_bottom_mm": 1.0,
+   "B_rest_mT": 13.184245045130371,
+   "B_bottom_mT": 224.2198165512933,
+   "dBz_per_0p1mm_first_mT": 0.6601845090133143,
+   "dBz_per_0p1mm_last_mT": 20.414728611215878,
+   "dBz_per_0p1mm_min_mT": 0.6601845090133143,
+   "dBz_per_0p1mm_max_mT": 20.414728611215878,
+   "lateral": {
+    "rest": {
+     "dx0.05": {
+      "Bx": 0.1597732674247979,
+      "dBz": -0.002554700270660959
+     },
+     "dx0.10": {
+      "Bx": 0.31939534758197524,
+      "dBz": -0.01021527449844406
+     },
+     "dx0.20": {
+      "Bx": 0.6375830786388529,
+      "dBz": -0.04080474749742713
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.1045740247505922,
+      "Bx_about_pivot": -0.4386380977781244,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.20915621530984146,
+      "Bx_about_pivot": -0.8735939442974658,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.31375461190115944,
+      "Bx_about_pivot": -1.301244986254934,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.06371552734943187,
+     "dBz_rel_per_10um_height_pct": -0.4832701996309249,
+     "two_sensor_cond_mm_deg": 293.690305109354,
+     "two_sensor_J": [
+      [
+       3.193953475819752,
+       -0.10457402475059219
+      ],
+      [
+       1.278165967989531,
+       -0.054480300350057236
+      ]
+     ],
+     "Bx_per_mm": 3.193953475819752,
+     "Bx_per_deg_centre": -0.10457402475059219
+    },
+    "bottom": {
+     "dx0.05": {
+      "Bx": 5.3517736699586225,
+      "dBz": -0.12658010249481322
+     },
+     "dx0.10": {
+      "Bx": 10.699082016286187,
+      "dBz": -0.506718878809238
+     },
+     "dx0.20": {
+      "Bx": 21.361576886083885,
+      "dBz": -2.033198687917036
+     },
+     "tilt1": {
+      "Bx_about_centre": 0.17641159611548288,
+      "Bx_about_pivot": -11.044556528753095,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": 0.35160106312472605,
+      "Bx_about_pivot": -22.15235116332908,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": 0.5243368950048627,
+      "Bx_about_pivot": -33.37545342801391,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -2.1308973840715737,
+     "dBz_rel_per_10um_height_pct": -0.9503608632130435,
+     "two_sensor_cond_mm_deg": 297.18360068047383,
+     "two_sensor_J": [
+      [
+       106.99082016286187,
+       0.17641159611548252
+      ],
+      [
+       20.871177211917146,
+       -0.3393029276822435
+      ]
+     ],
+     "Bx_per_mm": 106.99082016286187,
+     "Bx_per_deg_centre": 0.17641159611548252
+    }
+   }
+  },
+  "far    D3x2 N45 gap3.0": {
+   "D_mm": 3.0,
+   "H_mm": 2.0,
+   "Br_T": 1.32,
+   "gap_bottom_mm": 3.0,
+   "B_rest_mT": 5.670396438124639,
+   "B_bottom_mT": 41.8434021860154,
+   "dBz_per_0p1mm_first_mT": 0.21447531601480474,
+   "dBz_per_0p1mm_last_mT": 2.7672770832157667,
+   "dBz_per_0p1mm_min_mT": 0.21447531601480474,
+   "dBz_per_0p1mm_max_mT": 2.7672770832157667,
+   "lateral": {
+    "rest": {
+     "dx0.05": {
+      "Bx": 0.0523069737517695,
+      "dBz": -0.0006402209991804853
+     },
+     "dx0.10": {
+      "Bx": 0.10458473430167253,
+      "dBz": -0.0025603540262810753
+     },
+     "dx0.20": {
+      "Bx": 0.20893598550326423,
+      "dBz": -0.010232943660659188
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.04711422157227642,
+      "Bx_about_pivot": -0.15651747219880685,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.09422293708651733,
+      "Bx_about_pivot": -0.31208138291450027,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.14132061365255755,
+      "Bx_about_pivot": -0.4657503822760399,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.020873620042449303,
+     "dBz_rel_per_10um_height_pct": -0.3681157088436801,
+     "two_sensor_cond_mm_deg": 264.72930682224296,
+     "two_sensor_J": [
+      [
+       1.0458473430167252,
+       -0.04711422157227642
+      ],
+      [
+       0.5107530114688498,
+       -0.027912445559859583
+      ]
+     ],
+     "Bx_per_mm": 1.0458473430167252,
+     "Bx_per_deg_centre": -0.04711422157227642
+    },
+    "bottom": {
+     "dx0.05": {
+      "Bx": 0.7226704908747874,
+      "dBz": -0.016082651794761205
+     },
+     "dx0.10": {
+      "Bx": 1.4440594449779223,
+      "dBz": -0.06429222194112327
+     },
+     "dx0.20": {
+      "Bx": 2.877890969410194,
+      "dBz": -0.2565557227542925
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.2790690796617296,
+      "Bx_about_pivot": -1.7895448268610619,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.5583627141224009,
+      "Bx_about_pivot": -3.5581870580462973,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.8381049161743717,
+      "Bx_about_pivot": -5.285274934456716,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.287871364760548,
+     "dBz_rel_per_10um_height_pct": -0.6879731324924584,
+     "two_sensor_cond_mm_deg": 346.0800072882181,
+     "two_sensor_J": [
+      [
+       14.440594449779223,
+       -0.2790690796617296
+      ],
+      [
+       4.157641244616237,
+       -0.12555112847159042
+      ]
+     ],
+     "Bx_per_mm": 14.440594449779223,
+     "Bx_per_deg_centre": -0.2790690796617296
+    }
+   }
+  },
+  "big    D4x2 N45 gap2.0": {
+   "D_mm": 4.0,
+   "H_mm": 2.0,
+   "Br_T": 1.32,
+   "gap_bottom_mm": 2.0,
+   "B_rest_mT": 14.163073382579947,
+   "B_bottom_mT": 123.6314704768231,
+   "dBz_per_0p1mm_first_mT": 0.5882533947945792,
+   "dBz_per_0p1mm_last_mT": 8.375330834608036,
+   "dBz_per_0p1mm_min_mT": 0.5882533947945792,
+   "dBz_per_0p1mm_max_mT": 8.375330834608036,
+   "lateral": {
+    "rest": {
+     "dx0.05": {
+      "Bx": 0.14317140850561316,
+      "dBz": -0.0018963033815513342
+     },
+     "dx0.10": {
+      "Bx": 0.28625052441721155,
+      "dBz": -0.007583457763555401
+     },
+     "dx0.20": {
+      "Bx": 0.5717634651401815,
+      "dBz": -0.03030576288244191
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.10268475731645206,
+      "Bx_about_pivot": -0.40217696899484,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.20540355708917168,
+      "Bx_about_pivot": -0.8020074440523859,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.3081903151902967,
+      "Bx_about_pivot": -1.1971674102997774,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.057123329587540184,
+     "dBz_rel_per_10um_height_pct": -0.40332580397274326,
+     "two_sensor_cond_mm_deg": 255.09512413692713,
+     "two_sensor_J": [
+      [
+       2.8625052441721155,
+       -0.10268475731645203
+      ],
+      [
+       1.319397514160372,
+       -0.06095449931605926
+      ]
+     ],
+     "Bx_per_mm": 2.8625052441721155,
+     "Bx_per_deg_centre": -0.10268475731645203
+    },
+    "bottom": {
+     "dx0.05": {
+      "Bx": 2.1785040270770537,
+      "dBz": -0.04362020557209689
+     },
+     "dx0.10": {
+      "Bx": 4.354552568698526,
+      "dBz": -0.17446216077476606
+     },
+     "dx0.20": {
+      "Bx": 8.689419254952965,
+      "dBz": -0.6975449682627328
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.12412750714037936,
+      "Bx_about_pivot": -4.686449187576489,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.2491638188573204,
+      "Bx_about_pivot": -9.36636607547659,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.376021974400739,
+      "Bx_about_pivot": -14.031504824014526,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.8680841933315548,
+     "dBz_rel_per_10um_height_pct": -0.7021547102720036,
+     "two_sensor_cond_mm_deg": 237.33827589446778,
+     "two_sensor_J": [
+      [
+       43.54552568698525,
+       -0.12412750714037953
+      ],
+      [
+       12.611571158825898,
+       -0.23481697304639204
+      ]
+     ],
+     "Bx_per_mm": 43.54552568698525,
+     "Bx_per_deg_centre": -0.12412750714037953
+    }
+   }
+  },
+  "tall   D3x3 N45 gap2.0": {
+   "D_mm": 3.0,
+   "H_mm": 3.0,
+   "Br_T": 1.32,
+   "gap_bottom_mm": 2.0,
+   "B_rest_mT": 10.725939633295859,
+   "B_bottom_mT": 104.16534824595979,
+   "dBz_per_0p1mm_first_mT": 0.44410178810165135,
+   "dBz_per_0p1mm_last_mT": 8.048208205366365,
+   "dBz_per_0p1mm_min_mT": 0.44410178810165135,
+   "dBz_per_0p1mm_max_mT": 8.048208205366365,
+   "lateral": {
+    "rest": {
+     "dx0.05": {
+      "Bx": 0.10804731528561422,
+      "dBz": -0.0014498840013246195
+     },
+     "dx0.10": {
+      "Bx": 0.21602189513518635,
+      "dBz": -0.00579808280202343
+     },
+     "dx0.20": {
+      "Bx": 0.4314625788299634,
+      "dBz": -0.023169103437400196
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.09569117509373794,
+      "Bx_about_pivot": -0.32162135641368245,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.19135342312731535,
+      "Bx_about_pivot": -0.6408872816452859,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.2869577666162781,
+      "Bx_about_pivot": -0.9554791040205941,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.04310803442623801,
+     "dBz_rel_per_10um_height_pct": -0.40190450347511236,
+     "two_sensor_cond_mm_deg": 283.3967842488106,
+     "two_sensor_J": [
+      [
+       2.1602189513518635,
+       -0.09569117509373792
+      ],
+      [
+       0.9917535956392368,
+       -0.05318037211559698
+      ]
+     ],
+     "Bx_per_mm": 2.1602189513518635,
+     "Bx_per_deg_centre": -0.09569117509373792
+    },
+    "bottom": {
+     "dx0.05": {
+      "Bx": 2.1142624885722223,
+      "dBz": -0.05342225550555213
+     },
+     "dx0.10": {
+      "Bx": 4.224015379469575,
+      "dBz": -0.2135665874185264
+     },
+     "dx0.20": {
+      "Bx": 8.411993674609894,
+      "dBz": -0.8523041033849097
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.7661424051456546,
+      "Bx_about_pivot": -5.185234037080825,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -1.5334438355276634,
+      "Bx_about_pivot": -10.307781570033386,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -2.3030605297105406,
+      "Bx_about_pivot": -15.303330600413638,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.8417471224794042,
+     "dBz_rel_per_10um_height_pct": -0.8080874654130028,
+     "two_sensor_cond_mm_deg": 378.8123043787859,
+     "two_sensor_J": [
+      [
+       42.24015379469575,
+       -0.7661424051456545
+      ],
+      [
+       10.113021300006793,
+       -0.30136769756526105
+      ]
+     ],
+     "Bx_per_mm": 42.24015379469575,
+     "Bx_per_deg_centre": -0.7661424051456545
+    }
+   }
+  },
+  "weak   D3x2 N35 gap2.0": {
+   "D_mm": 3.0,
+   "H_mm": 2.0,
+   "Br_T": 1.2,
+   "gap_bottom_mm": 2.0,
+   "B_rest_mT": 7.637812073394021,
+   "B_bottom_mT": 81.79750654142666,
+   "dBz_per_0p1mm_first_mT": 0.32941901803362406,
+   "dBz_per_0p1mm_last_mT": 6.563877993275014,
+   "dBz_per_0p1mm_min_mT": 0.32941901803362406,
+   "dBz_per_0p1mm_max_mT": 6.563877993275014,
+   "lateral": {
+    "rest": {
+     "dx0.05": {
+      "Bx": 0.08006989017261343,
+      "dBz": -0.001111509595225435
+     },
+     "dx0.10": {
+      "Bx": 0.16008240593544343,
+      "dBz": -0.004444864431430773
+     },
+     "dx0.20": {
+      "Bx": 0.31970637029773696,
+      "dBz": -0.01776069418714865
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.06236559161516006,
+      "Bx_about_pivot": -0.2298116636696514,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.12472839460978034,
+      "Bx_about_pivot": -0.4579936046220818,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -0.18708556927177533,
+      "Bx_about_pivot": -0.6829397016486387,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.0319430573283741,
+     "dBz_rel_per_10um_height_pct": -0.41822261429613233,
+     "two_sensor_cond_mm_deg": 276.8844266873878,
+     "two_sensor_J": [
+      [
+       1.6008240593544343,
+       -0.06236559161516006
+      ],
+      [
+       0.7159444952512851,
+       -0.034841479512156895
+      ]
+     ],
+     "Bx_per_mm": 1.6008240593544343,
+     "Bx_per_deg_centre": -0.06236559161516006
+    },
+    "bottom": {
+     "dx0.05": {
+      "Bx": 1.7264705707435992,
+      "dBz": -0.044715332604695845
+     },
+     "dx0.10": {
+      "Bx": 3.4491170816795846,
+      "dBz": -0.17875764518510096
+     },
+     "dx0.20": {
+      "Bx": 6.867673075731972,
+      "dBz": -0.7133684149455917
+     },
+     "tilt1": {
+      "Bx_about_centre": -0.3811216538853004,
+      "Bx_about_pivot": -3.991181049900195,
+      "lateral_at_magnet_mm": 0.10471443862370107
+     },
+     "tilt2": {
+      "Bx_about_centre": -0.7630481553649807,
+      "Bx_about_pivot": -7.939789012011745,
+      "lateral_at_magnet_mm": 0.2093969802150058
+     },
+     "tilt3": {
+      "Bx_about_centre": -1.146585438558092,
+      "Bx_about_pivot": -11.802030838926798,
+      "lateral_at_magnet_mm": 0.314015737457663
+     },
+     "dBz_per_10um_height": -0.6872788812360113,
+     "dBz_rel_per_10um_height_pct": -0.8402198432392757,
+     "two_sensor_cond_mm_deg": 366.2029721622067,
+     "two_sensor_J": [
+      [
+       34.491170816795844,
+       -0.3811216538853004
+      ],
+      [
+       7.907243213827348,
+       -0.1865233389245429
+      ]
+     ],
+     "Bx_per_mm": 34.491170816795844,
+     "Bx_per_deg_centre": -0.3811216538853004
+    }
+   }
+  }
+ },
+ "linear_hall_counts_nominal": [
+  {
+   "sensor": "SS49E-class (bipolar, 5 V spec)",
+   "mV_per_mT_at_3V3": 9.239999999999998,
+   "zero_V": 1.65,
+   "clip_V": 3.0999999999999996,
+   "clip_mT": 156.92640692640694,
+   "bipolar": true,
+   "counts_per_0p1mm_rest": 4.155844917426238,
+   "counts_per_0p1mm_bottom": 82.80778432219945,
+   "counts_per_0p1mm_last_valid": 82.80778432219945,
+   "clip_from_travel_mm": null,
+   "zero_code": 2048.0
+  },
+  {
+   "sensor": "DRV5056-class 25 mV/mT (unipolar)",
+   "mV_per_mT_at_3V3": 25.0,
+   "zero_V": 0.6,
+   "clip_V": 3.0999999999999996,
+   "clip_mT": 99.99999999999997,
+   "bipolar": false,
+   "counts_per_0p1mm_rest": 11.244169148881156,
+   "counts_per_0p1mm_bottom": 224.0470355037867,
+   "counts_per_0p1mm_last_valid": 224.0470355037867,
+   "clip_from_travel_mm": null,
+   "zero_code": 744.7272727272727
+  },
+  {
+   "sensor": "DRV5056-class 50 mV/mT (unipolar)",
+   "mV_per_mT_at_3V3": 50.0,
+   "zero_V": 0.6,
+   "clip_V": 3.0999999999999996,
+   "clip_mT": 49.999999999999986,
+   "bipolar": false,
+   "counts_per_0p1mm_rest": 22.488338297762038,
+   "counts_per_0p1mm_bottom": null,
+   "counts_per_0p1mm_last_valid": 205.52481401917635,
+   "clip_from_travel_mm": 3.3,
+   "zero_code": 744.7272727272727
+  }
+ ],
+ "adc_lsb_mV": 0.8056640625,
+ "tilt_inversion": {
+  "rest": {
+   "S_x_mT_per_mm": 1.7617396061055424,
+   "S_theta_mT_per_rad": -3.9306417235578346,
+   "S_theta_mT_per_deg": -0.06860263979234897,
+   "sigma_xmag_um_meas": 1.9416398181733252,
+   "sigma_theta_deg_meas": 0.009879677325182589,
+   "naive_apparent_shift_um_per_deg": -38.94028354394567,
+   "naive_theta_error_deg_per_deg": 0.18213174694782194,
+   "sigma_xmag_um_total": 2.066815323928025,
+   "sigma_theta_deg_total": 0.010420396599530446,
+   "synthetic": {
+    "x_mag_true_mm": 0.02,
+    "theta_true_deg": 0.5,
+    "x_mag_solved_mm": 0.019999681845894752,
+    "theta_solved_deg": 0.49999514190036526
+   },
+   "two_sensor_sigma_xmag_um": 23.504274579813867,
+   "two_sensor_sigma_theta_deg": 0.5772242770960443
+  },
+  "bottom": {
+   "S_x_mT_per_mm": 37.99581683639822,
+   "S_theta_mT_per_rad": -24.012214519963297,
+   "S_theta_mT_per_deg": -0.4190922040685492,
+   "sigma_xmag_um_meas": 0.11217992317605355,
+   "sigma_theta_deg_meas": 0.004472709053616092,
+   "naive_apparent_shift_um_per_deg": -11.029956425810497,
+   "naive_theta_error_deg_per_deg": 0.05158938378874643,
+   "sigma_xmag_um_total": 0.6023970557033097,
+   "sigma_theta_deg_total": 0.005260069763862126,
+   "synthetic": {
+    "x_mag_true_mm": 0.02,
+    "theta_true_deg": 0.5,
+    "x_mag_solved_mm": 0.019999089547531896,
+    "theta_solved_deg": 0.4999979122021125
+   },
+   "two_sensor_sigma_xmag_um": 0.45361222139835766,
+   "two_sensor_sigma_theta_deg": 0.03789434659283564
+  }
+ },
+ "tmag_budget": [
+  {
+   "config": "press, rest half",
+   "range": "A1 +-25",
+   "axes": "ZXY",
+   "avg": 2,
+   "rate_Hz": 1000,
+   "lsb_uT": 12.20703125,
+   "t_set_ms": 0.6000000000000001,
+   "fits_rate": true,
+   "sigma_sample_uT": 56.5685424949238,
+   "samples_per_0p1mm": 200.0,
+   "sigma_diff_uT": 5.667819364030762,
+   "rel_rest_pct": 1.5641364876158543,
+   "rel_bottom_pct": 0.07849876343662729,
+   "axis_skew_um": 0.2,
+   "first_step_codes": 29.684606553046034
+  },
+  {
+   "config": "press, full travel",
+   "range": "A1 +-100",
+   "axes": "ZXY",
+   "avg": 2,
+   "rate_Hz": 1000,
+   "lsb_uT": 48.828125,
+   "t_set_ms": 0.6000000000000001,
+   "fits_rate": true,
+   "sigma_sample_uT": 106.06601717798212,
+   "samples_per_0p1mm": 200.0,
+   "sigma_diff_uT": 10.699851470581871,
+   "rel_rest_pct": 2.952816069513049,
+   "rel_bottom_pct": 0.14819193334328998,
+   "axis_skew_um": 0.2,
+   "first_step_codes": 7.421151638261509
+  },
+  {
+   "config": "press, full travel (strong magnet)",
+   "range": "A2 +-300",
+   "axes": "ZXY",
+   "avg": 2,
+   "rate_Hz": 1000,
+   "lsb_uT": 146.484375,
+   "t_set_ms": 0.6000000000000001,
+   "fits_rate": true,
+   "sigma_sample_uT": 282.842712474619,
+   "samples_per_0p1mm": 200.0,
+   "sigma_diff_uT": 28.598625726293513,
+   "rel_rest_pct": 7.892304098123755,
+   "rel_bottom_pct": 0.396088268046782,
+   "axis_skew_um": 0.2,
+   "first_step_codes": 2.473717212753836
+  },
+  {
+   "config": "wobble static point",
+   "range": "A1 +-25",
+   "axes": "XYZ",
+   "avg": 8,
+   "rate_Hz": 250,
+   "lsb_uT": 12.20703125,
+   "t_set_ms": 2.4000000000000004,
+   "fits_rate": true,
+   "sigma_sample_uT": 28.2842712474619,
+   "samples": 50.0,
+   "sigma_static_uT": 4.0309245448859645
+  }
+ ],
+ "height_tolerance_um_for_target": 11.901647027814839,
+ "stray_residual_allowed_uT": 3.623609198369877,
+ "stray_dipole_uT": {
+  "50": 79.99999999999999,
+  "80": 19.531249999999996,
+  "100": 9.999999999999998,
+  "150": 2.9629629629629632
+ }
+}
