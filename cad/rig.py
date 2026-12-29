@@ -323,7 +323,7 @@ def base_plate():
 
 def main_board():
     """Main board outline (pcb/main-board, 100 x 80, turned 90 deg) on 4 printed standoffs at the
-    back right of the base, >= 100 mm from the sensor (TMC2209, buck inductor, 24 V currents)."""
+    back right of the base, >= 100 mm from the sensor (TMC2209, buck inductor, 12 V motor currents)."""
     x, y = MAIN_BOARD
     return box(102, 102 + y, 5, 5 + x, BASE_TOP_Z + 8, BASE_TOP_Z + 9.6)
 

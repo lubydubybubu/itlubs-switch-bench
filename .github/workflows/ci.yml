@@ -59,3 +59,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: node tests
         run: node --test web/test/
+  pcb:
+    # KiCad boards (pcb/): generated schematics up to date, ERC and DRC (kicad-cli 9 on the runner)
+    runs-on: [self-hosted, infra]
+    steps:
+      - uses: actions/checkout@v4
+      - name: schematics match tools/gen_sch.py
+        working-directory: pcb
+        run: |
+          python3 tools/gen_sch.py
+          git diff --exit-code -- '*.kicad_sch'
+      - name: ERC (errors fail)
+        working-directory: pcb
+        run: |
+          for b in sensor-card main-board; do
+            kicad-cli sch erc --severity-error --exit-code-violations -o "$RUNNER_TEMP/erc-$b.rpt" "$b/$b.kicad_sch" || { cat "$RUNNER_TEMP/erc-$b.rpt"; exit 1; }
+          done
+      - name: DRC with schematic parity (errors and unconnected fail)
+        working-directory: pcb
+        run: |
+          for b in sensor-card main-board; do
+            kicad-cli pcb drc --severity-error --schematic-parity --exit-code-violations -o "$RUNNER_TEMP/drc-$b.rpt" "$b/$b.kicad_pcb" || { cat "$RUNNER_TEMP/drc-$b.rpt"; exit 1; }
+            # the exit code does not count unconnected items: check the report
+            grep -q '^\*\* Found 0 unconnected pads' "$RUNNER_TEMP/drc-$b.rpt" || { cat "$RUNNER_TEMP/drc-$b.rpt"; exit 1; }
+          done
+      - name: main board layout (decoupling, bulk at the driver, motor loop vs load-cell ADC, thermal vias, clamp vs part ratings, USB attach C)
+        working-directory: pcb
+        run: python3 tools/check_layout.py main-board
