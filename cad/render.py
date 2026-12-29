@@ -21,21 +21,22 @@ LABELS = {
         "buy_motor_nema11": "Z motor (NEMA11)", "buy_stage_body": "Z stage, 1 mm lead",
         "buy_column_2040": "2040 column", "buy_loadcell_500g": "load cell 500 g",
         "buy_as5311_strip": "AS5311 strip", "buy_as5311_head": "AS5311 head (>=40 mm)",
-        "buy_usb_microscope": "USB microscope 30 deg (front)", "made_index_plate": "manual angle index (30 deg)",
-        "made_socket_block": "socket block + 1.5 mm plate", "buy_xy_micrometer": "XY micrometer stage",
-        "buy_mcu_nucleo": "NUCLEO-G474RE + carrier", "made_spring_clamp": "PhBr spring clamp",
+        "made_index_plate": "manual angle index (30 deg, printed)",
+        "made_socket_block": "socket block + 1.5 mm plate (printed)", "buy_xy_micrometer": "XY micrometer stage",
+        "made_main_board": "main board (STM32G474, >=100 mm)", "made_spring_clamp": "PhBr spring clamp",
     },
     "exploded": {
-        "made_plate_1p5": "plate 1.5 mm, 14.00 cutout", "made_sensor_card": "sensor card (TMAG5170)",
+        "made_plate_1p5": "plate 1.5 mm, 14.00 cutout", "made_sensor_card": "sensor card 1.2 mm (MT9102ET top, TMAG5273 bottom)",
         "made_socket_block": "socket block", "made_card_carrier": "card carrier (from below)",
         "buy_switch_housing": "switch housing",
-        "buy_magnet_d3x2": "stem magnet (assumed D3x2)", "made_stub": "stub (resin)",
+        "buy_magnet_d4x2": "stem magnet (fit: D4x2)", "made_stub": "stub (FDM)",
         "buy_ruby_ball": "ruby ball d2", "made_tip_holder": "tip holder", "buy_loadcell_500g": "load cell",
         "made_enc_arm": "encoder arm", "buy_ext_rod_d8": "extension rod d8",
         "made_carriage_bracket": "carriage bracket", "buy_xy_micrometer": "XY micrometer stage",
     },
     "closeup": {
-        "buy_magnet_d3x2": "magnet (rest)", "buy_sensor_tmag5170": "Hall sensor, PCB top -5.0 mm",
+        "buy_magnet_d4x2": "magnet (rest)", "buy_u1_mt9102et": "U1 MT9102ET, card top -5.0 mm",
+        "buy_u2_tmag5273": "U2 TMAG5273, card bottom",
         "made_plate_1p5": "plate top = Z0", "made_stub": "stub", "buy_ruby_ball": "ruby ball",
         "made_sensor_card": "sensor card", "made_socket_block": "socket block",
         "made_tip_holder": "tip holder", "buy_switch_stem": "stem",
@@ -136,7 +137,7 @@ scene.render.filepath = png
 bpy.ops.render.render(write_still=True)
 
 LABEL_AT = {"closeup": {"made_plate_1p5": (18, 0, -0.75), "made_socket_block": (19, 0, -9),
-                        "made_sensor_card": (9, 0, -5.8), "buy_sensor_tmag5170": (0, 0, -4.45),
+                        "made_sensor_card": (9, 0, -5.6), "buy_u1_mt9102et": (0, 0, -4.45), "buy_u2_tmag5273": (0, 0, -6.75),
                         "buy_switch_housing": (-6.5, 0, 3), "made_card_carrier": (12, 0, -11)}}
 LABELS["closeup"]["buy_switch_housing"] = "switch housing"
 
