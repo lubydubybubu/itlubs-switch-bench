@@ -7,6 +7,8 @@
 #include "proto.h"
 #include "safety.h"
 #include "zaxis.h"
+#include "card.h"
+#include "tmag5273.h"
 
 #define FW_VERSION "0.1.0"
 
@@ -26,18 +28,19 @@ typedef struct {
     uint32_t lc_age_us;         /* age of the last good result (lcell_age, after the capture) */
     bool lc_err;                /* the last transfer failed (result discarded) */
     uint32_t lc_missed;         /* cumulative DRDYs lost to overcapture */
-    bool u2_present, u2_new;
+    bool u2_present, u2_new;    /* u2_present: found and configured (tmag_ok), results usable */
+    bool u2_found;              /* answered with the TI ID (maybe not configured) */
+    uint32_t u2_errors;         /* failed U2 transfers, total */
+    bool u2_xyz;                /* the new U2 result has X, Y, Z (rest mode); false: Z only (press mode) */
     int32_t bx_nt, by_nt, bz_nt;/* bench axes (board.h transform applied), nT */
     uint32_t u2_t_us;           /* INT capture time */
     bool estop_open, lim_up, lim_dn;
+    bool usb_detached;          /* PA9 VBUS_SENSE low (debounced in the TIM7 ISR, guard.c): the host is gone */
+    bool overdue;               /* guard.c stopped the steps: the main loop fell > GUARD_LATE_MS behind */
 } sensors_t;
 
-typedef struct {
-    char sn[12];
-    char u1[12];
-    bool u2;
-    bool valid;
-} card_t;
+/* card EEPROM requests: the app decides, main.c does the I2C and reports back (app_card_result) */
+typedef enum { CARD_REQ_NONE = 0, CARD_REQ_READ, CARD_REQ_WRITE } card_req_t;
 
 typedef struct app {
     zaxis_t z;
@@ -81,7 +84,11 @@ typedef struct app {
     /* timing */
     uint32_t now_ms, move_t0_ms, move_limit_ms, hb_ms;
     bool stream;
-    card_t card;
+    card_info_t card;           /* last read (card.valid) */
+    card_status_t card_status;
+    card_req_t card_req;        /* requested, not yet taken by main.c (app_card_take) */
+    bool card_busy;             /* main.c is running the card job: the bench is reserved (no motion) */
+    card_info_t card_new;       /* CARDSET image to write */
     sensors_t last;
     int (*out)(void *ctx, const char *line);   /* < 0: the line was dropped */
     void *out_ctx;
@@ -93,3 +100,11 @@ void app_tick_1ms(app_t *a, const sensors_t *s);
 /* true only while motion is authorised (main.c drives ~EN low); never at boot or in IDLE */
 bool app_driver_on(const app_t *a);
 const char *state_name(state_t s);
+/* U2 mode the app wants now: Z-only during touch-off and presses, XYZ otherwise (DESIGN 3.3) */
+tmag_mode_t app_u2_mode(const app_t *a);
+/* main.c, each tick while disarmed: the card request to run now, or NONE.  Cancels it (ERR CARD /
+ * CARDSET cancelled) if a fault latched, VBUS went away or something armed since it was queued.  A taken
+ * request reserves the bench (authorize() refuses every motion command) until app_card_result(). */
+card_req_t app_card_take(app_t *a);
+/* main.c finished a card request (or the boot read): store it and report (CARD line) */
+void app_card_result(app_t *a, card_req_t req, card_status_t st, const card_info_t *info);

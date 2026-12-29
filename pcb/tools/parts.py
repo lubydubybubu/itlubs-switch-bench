@@ -1,6 +1,7 @@
 """JLCPCB / LCSC part numbers for the switch-bench boards (sensor card, main board).
 
-Codes from the JLCPCB / LCSC catalogue (2026-12-28/29 lookups; basic passives reused from
+Codes from the JLCPCB / LCSC catalogue (2026-12-28/29 lookups, C148223 / C13832 / C15725 / C2681320 re-checked
+2026-12-30; basic passives reused from
 itlubs-latency-bench hardware/kicad/tools/parts.py).  Stock and basic/extended status change: re-check every line
 in the JLCPCB BOM tool before ordering (nothing has been ordered or uploaded).
 
@@ -43,7 +44,7 @@ _BY_VALUE = {
     ("1.5A hold", "Fuse_1812_4532Metric"): dict(mpn="1812L150/24GR", mfr="LUTE", note="24 V", lcsc="C22392774"),
     ("SS34", "D_SMA"): dict(mpn="SS34", mfr="MDD(Microdiode Semiconductor)", vr=40, lcsc="C8678"),
     ("SMAJ24CA", "D_SMA"): dict(mpn="SMAJ24CA", mfr="Littelfuse", note="input TVS, bidirectional, Vbr >= 26.7 V, Vc <= 38.9 V",
-                                vc=38.9, lcsc="C148223", verify=True),
+                                vc=38.9, lcsc="C148223"),   # 2026-12-30: LCSC SMAJ24CA Littelfuse SMA, Vc 38.9 V, in stock
     ("SMAJ15A", "D_SMA"): dict(mpn="SMAJ15A", mfr="Littelfuse", note="+12V braking shunt, Vbr >= 16.7 V, Vc <= 24.4 V",
                                vc=24.4, lcsc="C148216", verify=True),
     ("24MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): dict(mpn="X322524MOB4SI", mfr="YXC Crystal Oscillators", lcsc="C70590"),
@@ -63,6 +64,7 @@ _BY_VALUE = {
     ("TPS54202DDCR", "SOT-23-6"): dict(mpn="TPS54202DDCR", mfr="TI", lcsc="C191884"),
     ("ME6211C33M5G-N", "SOT-23-5"): dict(mpn="ME6211C33M5G-N", mfr="MICRONE", lcsc="C82942"),
     ("USBLC6-2SC6", "SOT-23-6"): dict(mpn="USBLC6-2SC6", mfr="ST", lcsc="C7519"),
+    ("TPS22917DBVR", "SOT-23-6"): dict(mpn="TPS22917DBVR", mfr="TI", note="VBUS soft-start load switch (CT)", lcsc="C2681320"),
 }
 
 _BY_FOOTPRINT = {

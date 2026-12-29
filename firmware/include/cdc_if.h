@@ -11,3 +11,4 @@ void cdc_poll(void);
 uint32_t cdc_dropped(void);
 int cdc_dtr(void);
 void cmd_rx_byte(uint8_t c); /* main.c, USB interrupt context */
+void cdc_flush(void);        /* main loop: forget queued output (detach) */

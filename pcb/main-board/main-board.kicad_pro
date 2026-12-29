@@ -417,7 +417,11 @@
       },
       {
         "netclass": "Power",
-        "pattern": "VBUS"
+        "pattern": "/MCU/VBUS"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "VBUS_SW"
       },
       {
         "netclass": "Power",
@@ -425,7 +429,7 @@
       },
       {
         "netclass": "USB",
-        "pattern": "USB_D*"
+        "pattern": "/MCU/USB_D*"
       }
     ]
   },

@@ -94,12 +94,23 @@ def clear_spot(board, fp, text, pads):
 
 
 def main(name):
-    pcb = os.path.join(PCBDIR, name, name + ".kicad_pcb")
+    """one pass per process: a board loaded a second time in the same process hands back stale SWIG
+    proxies (SwigPyObject without methods)"""
     for rnd in range(6):
-        v = drc(pcb)
-        print(f"round {rnd + 1}: {len(v)} silk warnings")
-        if not v:
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--round", name, str(rnd)])
+        if r.returncode == 3:
             return
+        if r.returncode:
+            sys.exit(r.returncode)
+
+
+def one_round(name, rnd):
+    pcb = os.path.join(PCBDIR, name, name + ".kicad_pcb")
+    if True:
+        v = drc(pcb)
+        print(f"round {rnd + 1}: {len(v)} silk warnings", flush=True)
+        if not v:
+            sys.exit(3)
         board = pcbnew.LoadBoard(pcb)
         # pads per footprint from the board list (FOOTPRINT.Pads() comes back unwrapped after
         # items were removed from a footprint in this session)
@@ -132,9 +143,12 @@ def main(name):
             changed += 1
         if not changed:
             print("no progress")
-            return
+            sys.exit(3)
         board.Save(pcb)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "main-board")
+    if len(sys.argv) > 3 and sys.argv[1] == "--round":
+        one_round(sys.argv[2], int(sys.argv[3]))
+    else:
+        main(sys.argv[1] if len(sys.argv) > 1 else "main-board")

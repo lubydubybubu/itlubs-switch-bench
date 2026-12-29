@@ -83,6 +83,9 @@ jobs:
             # the exit code does not count unconnected items: check the report
             grep -q '^\*\* Found 0 unconnected pads' "$RUNNER_TEMP/drc-$b.rpt" || { cat "$RUNNER_TEMP/drc-$b.rpt"; exit 1; }
           done
-      - name: main board layout (decoupling, bulk at the driver, motor loop vs load-cell ADC, thermal vias, clamp vs part ratings, USB attach C)
+      - name: layout rule unit tests (capacitor net pairs, soft-start CT to VIN)
+        working-directory: pcb
+        run: python3 tools/test_check_rules.py
+      - name: main board layout (decoupling, bulk at the driver, motor loop vs load-cell ADC, thermal vias, clamp vs part ratings, USB attach C, capacitor nets)
         working-directory: pcb
         run: python3 tools/check_layout.py main-board

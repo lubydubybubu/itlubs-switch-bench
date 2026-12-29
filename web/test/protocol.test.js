@@ -10,6 +10,9 @@ test('sample lines', () => {
   assert.equal(parseLine('F 123').type, 'BAD');
   assert.equal(parseLine('F 1 2 3 4').type, 'BAD');
   assert.equal(parseLine('M 1 2 3').type, 'BAD');
+  assert.deepEqual(parseLine('B 950 -5400000'), { type: 'B', t: 950, bz: -5400000 });
+  assert.equal(parseLine('B 950').type, 'BAD');
+  assert.equal(parseLine('B 950 1 2').type, 'BAD');
   assert.equal(parseLine('S').type, 'BAD');
   assert.equal(parseLine('SPAM 1').type, 'UNKNOWN');
   assert.equal(parseLine('   '), null);
@@ -22,7 +25,14 @@ test('replies in the firmware formats (firmware/src/app.c)', () => {
   assert.deepEqual(parseLine('HOLD n=50 bx=41000 by=-2000 bz=5400000'), { type: 'HOLD', n: 50, bx: 41000, by: -2000, bz: 5400000 });
   assert.deepEqual(parseLine('FAULT LOADCELL z=-17744140 f=33665'), { type: 'FAULT', fault: 'LOADCELL', z: -17744140, mgf: 33665 });
   assert.deepEqual(parseLine('CARD none'), { type: 'CARD', present: false });
-  assert.equal(parseLine('CARD sn=A1 u1=MT9102ET u2=1').sn, 'A1');
+  assert.deepEqual(parseLine('CARD none status=bad_crc u2_found=1'), { type: 'CARD', present: false, status: 'bad_crc', u2_found: 1 });
+  const c = parseLine('CARD sn=SB000042 u1=MT9102ET u2=1 u2_found=0 sens=16000 zero=2048 gain=1001000 die=1330');
+  assert.equal(c.sn, 'SB000042'); assert.equal(c.u1, 'MT9102ET'); assert.equal(c.u2, 1); assert.equal(c.u2_found, 0);
+  assert.equal(c.sens, 16000); assert.equal(c.zero, 2048); assert.equal(c.gain, 1001000); assert.equal(c.die, 1330);
+  assert.equal(parseLine('CARD sn=000123 u1=MT9101ET u2=0').sn, '000123');   // text stays text
+  const s2 = parseLine('STATUS st=FAULT z=0 homed=1 fault=VBUS f=0 hall=0 stub=0 u2=1 lc=1 armed=0 lost=0 missed=0 zero=0 latched=200 ssi=1 enc_warn=1 card=SB000042 u2_err=3');
+  assert.equal(s2.fault, 'VBUS'); assert.equal(s2.ssi, true); assert.equal(s2.encWarn, true); assert.equal(s2.card, 'SB000042'); assert.equal(s2.u2Err, 3);
+  assert.equal(parseLine('FAULT OVERDUE z=-100 f=0').fault, 'OVERDUE');
   assert.deepEqual(parseLine('DONE ZERO stub=-17500000'), { type: 'DONE', cmd: 'ZERO', stub: -17500000 });
   assert.deepEqual(parseLine('ERR PRESS busy st=HOMING'), { type: 'ERR', cmd: 'PRESS', reason: 'busy', detail: 'st=HOMING', st: 'HOMING' });
   assert.deepEqual(parseLine('DONE PRESS n=3 lost=0 missed=2'), { type: 'DONE', cmd: 'PRESS', n: 3, lost: 0, missed: 2 });
@@ -59,6 +69,12 @@ test('commands keep the firmware limits', () => {
   assert.equal(cmd.hold(200), 'HOLD 200');
   assert.throws(() => cmd.hold(10));
   assert.deepEqual(LIMITS.fstopGf, [10, 240]);
+  assert.equal(cmd.cardSet(42, 1, 1, 16000, 2048, 1001000, 1330), 'CARDSET 42 1 1 16000 2048 1001000 1330');
+  assert.throws(() => cmd.cardSet(1000000, 1, 1, 16000, 2048, 1001000, 1330));   // sn is SB + 6 digits
+  assert.throws(() => cmd.cardSet(42, 3, 1, 16000, 2048, 1001000, 1330));
+  assert.throws(() => cmd.cardSet(42, 1, 1, 16000, 4096, 1001000, 1330));
+  assert.throws(() => cmd.cardSet(42, 1, 1, 16000, 2048, 3000000, 1330));
+  assert.throws(() => cmd.cardSet(42, 1, 1, 16000, 2048, 1001000, 5001));
 });
 
 test('line splitter', () => {

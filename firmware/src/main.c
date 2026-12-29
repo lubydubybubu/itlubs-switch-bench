@@ -1,18 +1,24 @@
 /* switch-bench main board firmware, target glue (STM32G474RET6, 24 MHz HSE, 150 MHz).
  *
- *   TIM2  32-bit free-running 1 MHz time base; CH1 captures ADS1220 DRDY (PA15)
+ *   TIM2  32-bit free-running 1 MHz time base; CH1 captures ADS1220 DRDY (PA15), CH4 TMAG5273 INT (PA3)
  *   TIM3  AS5311 A/B quadrature (PC6/PC7), extended to 32 bit at 1 kHz
  *   TIM6  50 kHz step tick: zaxis_tick() -> DIR/STEP (priority 1)
- *   TIM7  1 kHz sample tick: latch TIM2 and TIM3, start the U1 ADC conversion (priority 2);
- *         the main loop finishes the sample and runs app_tick_1ms()
+ *   TIM7  1 kHz sample tick: latch TIM2 and TIM3, read the AS5311 SSI word, start the U1 ADC
+ *         conversion (priority 2); the main loop finishes the sample and runs app_tick_1ms()
  *   ADC1  U1 HALL_OUT (PA0, IN1), 16x oversampling, ratiometric (VREF+ = +3V3A)
  *   SPI1  ADS1220 (PA5/6/7, CS PB4), 1000 SPS continuous
+ *   SPI2  AS5311 SSI (PB13 CLK, PB14 DO, CSn PB12), 24-bit frame at ~586 kHz, receive only
+ *   I2C3  card bus (PC8/PC9, 400 kHz from HSI16): TMAG5273 U2 (0x35) and the 24LC02 ID EEPROM (0x50)
  *   USART3 TMC2209 single-wire UART (PB10, half duplex): GCONF / current / microsteps at start
- *   USB   FS CDC, line protocol (firmware/README.md)
+ *   USB   FS CDC, line protocol (firmware/README.md).  Started (D+ pull-up on) only while PA9
+ *         VBUS_SENSE is high, stopped and de-initialised on detach (FAULT VBUS in safety.c)
+ *   guard TIM7 debounces PA9 and watches the main loop (guard.c): a detach or > GUARD_LATE_MS late
+ *         supervision stops the steps and turns the driver off from the interrupt itself
+ *   I2C3  by register with a deadline per transfer, bus recovery and quarantine (bus.h); the main loop
+ *         does at most one bounded piece of card-bus work per tick (cbus.c)
  *   IWDG  ~100 ms
  *
- * Not yet in this skeleton (firmware/README.md): AS5311 SSI (SPI2), TMAG5273 (I2C3 + INT capture),
- * card EEPROM, socket NTC (ADC2), TRIG / MARK.  Their sensors_t fields report "absent". */
+ * Not yet here (firmware/README.md): socket NTC (ADC2), TRIG / MARK. */
 #include <string.h>
 #include "stm32g4xx_hal.h"
 #include "usbd_core.h"
@@ -23,11 +29,18 @@
 #include "app.h"
 #include "lcell.h"
 #include "tmc2209.h"
+#include "as5311.h"
+#include "tmag5273.h"
+#include "card.h"
+#include "vbus.h"
+#include "guard.h"
+#include "cbus.h"
 
 USBD_HandleTypeDef usbd;
 static TIM_HandleTypeDef htim2, htim3, htim6, htim7;
 static ADC_HandleTypeDef hadc1;
-static SPI_HandleTypeDef hspi1;
+static SPI_HandleTypeDef hspi1, hspi2;
+static I2C_HandleTypeDef hi2c3;
 static UART_HandleTypeDef huart3;
 static IWDG_HandleTypeDef hiwdg;
 static app_t app;
@@ -36,12 +49,22 @@ static app_t app;
 static volatile uint32_t tick_pending;
 static volatile uint32_t snap_t_us;
 static volatile uint16_t snap_enc16;
+static volatile uint32_t snap_ssi;  /* AS5311 24-bit SSI word latched with the A/B count */
 static int32_t enc_ext;          /* extended A/B count */
 static uint16_t enc_last;
 
 /* ADS1220 */
 static bool lc_ok;
 static lcell_t lcell;            /* last result, capture time, age, error / overrun counts */
+
+/* USB attach (PA9, debounced in TIM7) and the real-time step inhibit */
+static guard_t guard;
+static bool usb_up;
+
+/* card bus: U2 and the ID EEPROM */
+static cbus_t cbus;
+static cbus_out_t cb_out;          /* this tick's card-bus result (U2 sample, card job) */
+static uint32_t u2_int_us;         /* INT capture of cb_out.u2 */
 
 /* command lines from the USB interrupt: a small queue of complete lines */
 static linebuf_t rx_lb;
@@ -63,7 +86,7 @@ void cmd_rx_byte(uint8_t c)
 static int out_line(void *ctx, const char *line)
 {
     (void)ctx;
-    bool bulk = (line[0] == 'S' || line[0] == 'F' || line[0] == 'M') && line[1] == ' ';
+    bool bulk = (line[0] == 'S' || line[0] == 'F' || line[0] == 'M' || line[0] == 'B') && line[1] == ' ';
     return cdc_line(line, bulk);
 }
 
@@ -149,7 +172,10 @@ static void gpio_init(void)
     pin(PIN_EN_SENSE, GPIO_MODE_INPUT, GPIO_NOPULL, 0);
     pin(PIN_TMC_DIAG, GPIO_MODE_INPUT, GPIO_PULLDOWN, 0);
     pin(PIN_ENC_I, GPIO_MODE_INPUT, GPIO_NOPULL, 0);
-    pin(PIN_U2_INT, GPIO_MODE_INPUT, GPIO_PULLUP, 0);
+    pin(PIN_U2_INT, GPIO_MODE_AF_PP, GPIO_PULLUP, GPIO_AF1_TIM2);  /* open-drain INT, TIM2_CH4 */
+    pin(PIN_VBUS_SENSE, GPIO_MODE_INPUT, GPIO_NOPULL, 0);
+    pin(GPIOB, GPIO_PIN_13 | GPIO_PIN_14, GPIO_MODE_AF_PP, GPIO_NOPULL, GPIO_AF5_SPI2);
+    pin(GPIOC, GPIO_PIN_8 | GPIO_PIN_9, GPIO_MODE_AF_OD, GPIO_NOPULL, GPIO_AF8_I2C3);
     pin(PIN_HALL, GPIO_MODE_ANALOG, GPIO_NOPULL, 0);
     pin(PIN_NTC, GPIO_MODE_ANALOG, GPIO_NOPULL, 0);
     pin(PIN_ENC_A, GPIO_MODE_AF_PP, GPIO_PULLUP, GPIO_AF2_TIM3);
@@ -174,6 +200,8 @@ static void timers_init(void)
     TIM_IC_InitTypeDef ic = {TIM_ICPOLARITY_FALLING, TIM_ICSELECTION_DIRECTTI, TIM_ICPSC_DIV1, 0};
     HAL_TIM_IC_ConfigChannel(&htim2, &ic, TIM_CHANNEL_1);
     HAL_TIM_IC_Start(&htim2, TIM_CHANNEL_1);
+    HAL_TIM_IC_ConfigChannel(&htim2, &ic, TIM_CHANNEL_4);   /* TMAG5273 INT pulse (active low) */
+    HAL_TIM_IC_Start(&htim2, TIM_CHANNEL_4);
     /* TIM3: quadrature x4 */
     htim3.Instance = TIM3;
     htim3.Init.Period = 0xFFFF;
@@ -286,6 +314,200 @@ static bool ads_read(uint8_t r[3])
 static uint32_t tim2_now(void) { return TIM2->CNT; }
 static const lcell_hw_t ads_hw = {ads_pending, ads_capture, ads_read, tim2_now};
 
+/* ------------------------------------------------------------ AS5311 SSI (SPI2) */
+static void ssi_init(void)
+{
+    __HAL_RCC_SPI2_CLK_ENABLE();
+    hspi2.Instance = SPI2;
+    hspi2.Init.Mode = SPI_MODE_MASTER;
+    hspi2.Init.Direction = SPI_DIRECTION_2LINES;   /* MOSI not wired out: the dummy bytes go nowhere */
+    hspi2.Init.DataSize = SPI_DATASIZE_8BIT;       /* FRXTH set by the HAL: RXNE per byte */
+    hspi2.Init.CLKPolarity = SPI_POLARITY_HIGH;    /* CLK idles high; DO changes on the rising edge */
+    hspi2.Init.CLKPhase = SPI_PHASE_1EDGE;         /* sampled on the falling edge */
+    hspi2.Init.NSS = SPI_NSS_SOFT;
+    hspi2.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_256;  /* 586 kHz (AS5311: <= 1 MHz) */
+    hspi2.Init.FirstBit = SPI_FIRSTBIT_MSB;
+    if (HAL_SPI_Init(&hspi2) != HAL_OK) Error_Handler();
+    __HAL_SPI_ENABLE(&hspi2);
+}
+
+/* TIM7 ISR: 3 bytes by register (~45 us); the HAL's tick-based timeouts do not run in an ISR */
+static uint32_t ssi_read24(void)
+{
+    uint32_t w = 0;
+    HAL_GPIO_WritePin(PIN_SSI_CS, GPIO_PIN_RESET);
+    for (volatile int i = 0; i < 40; i++) {
+    }                                               /* CSn low to first CLK edge >= 500 ns */
+    for (int b = 0; b < 3; b++) {
+        uint32_t n = 0;
+        while (!(SPI2->SR & SPI_SR_TXE))
+            if (++n > 2000) goto out;
+        *(volatile uint8_t *)&SPI2->DR = 0xFF;
+        n = 0;
+        while (!(SPI2->SR & SPI_SR_RXNE))
+            if (++n > 20000) goto out;
+        w = (w << 8) | *(volatile uint8_t *)&SPI2->DR;
+    }
+    for (uint32_t n = 0; (SPI2->SR & SPI_SR_BSY) && n < 2000; n++) {
+    }                                               /* RXNE comes before the last clock edge ends */
+out:
+    HAL_GPIO_WritePin(PIN_SSI_CS, GPIO_PIN_SET);    /* CSn high >= 500 ns before the next frame: 1 ms */
+    return w & 0xFFFFFFu;
+}
+
+/* ------------------------------------------------------------ card bus (I2C3) */
+/* bounded register-level transfers (bus.h): every wait has the transfer's deadline; a NACK makes the
+ * peripheral send STOP itself; a missed deadline resets the peripheral and recovers the bus */
+static void delay_us(uint32_t us)
+{
+    uint32_t t0 = TIM2->CNT;
+    while (TIM2->CNT - t0 < us) {
+    }
+}
+
+static void i2c3_pins_af(bool af)
+{
+    if (af) {
+        pin(GPIOC, GPIO_PIN_8 | GPIO_PIN_9, GPIO_MODE_AF_OD, GPIO_NOPULL, GPIO_AF8_I2C3);
+    } else {
+        HAL_GPIO_WritePin(PIN_I2C_SCL, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(PIN_I2C_SDA, GPIO_PIN_SET);
+        pin(GPIOC, GPIO_PIN_8 | GPIO_PIN_9, GPIO_MODE_OUTPUT_OD, GPIO_NOPULL, 0);
+    }
+}
+
+/* up to 9 SCL pulses until the slave releases SDA, then STOP; <= ~110 us (I2C_RECOVER_US) */
+static void i2c3_recover(void)
+{
+    I2C3->CR1 &= ~I2C_CR1_PE;                       /* peripheral reset (state machine and flags) */
+    i2c3_pins_af(false);
+    for (int i = 0; i < 9 && HAL_GPIO_ReadPin(PIN_I2C_SDA) == GPIO_PIN_RESET; i++) {
+        HAL_GPIO_WritePin(PIN_I2C_SCL, GPIO_PIN_RESET);
+        delay_us(5);
+        HAL_GPIO_WritePin(PIN_I2C_SCL, GPIO_PIN_SET);
+        delay_us(5);
+    }
+    HAL_GPIO_WritePin(PIN_I2C_SDA, GPIO_PIN_RESET);  /* STOP: SDA rises while SCL is high */
+    delay_us(5);
+    HAL_GPIO_WritePin(PIN_I2C_SCL, GPIO_PIN_SET);
+    delay_us(5);
+    HAL_GPIO_WritePin(PIN_I2C_SDA, GPIO_PIN_SET);
+    delay_us(5);
+    i2c3_pins_af(true);
+    I2C3->CR1 |= I2C_CR1_PE;
+}
+
+static i2c_result_t i2c3_wait(uint32_t flag, uint32_t t0, uint32_t budget, bool nack_ends)
+{
+    for (;;) {
+        uint32_t isr = I2C3->ISR;
+        if (isr & flag) return I2C_OK;
+        if (nack_ends && (isr & I2C_ISR_NACKF)) return I2C_NACK;
+        if (TIM2->CNT - t0 > budget) return I2C_TIMEOUT;
+    }
+}
+
+static i2c_result_t i2c3_raw(void *ctx, uint8_t addr, const uint8_t *w, size_t nw, uint8_t *r, size_t nr)
+{
+    (void)ctx;
+    if (nw > 255 || nr > 255) return I2C_NACK;
+    uint32_t t0 = TIM2->CNT, budget = i2c_budget_us(nw, nr);
+    if (I2C3->ISR & I2C_ISR_BUSY) {                 /* SDA or SCL held from before */
+        i2c3_recover();
+        return I2C_TIMEOUT;
+    }
+    I2C3->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF | I2C_ICR_BERRCF | I2C_ICR_ARLOCF;
+    uint32_t sadd = (uint32_t)addr << 1;
+    i2c_result_t res = I2C_OK;
+    if (nw || !nr) {                                /* write, write-then-read, or address probe */
+        I2C3->CR2 = sadd | ((uint32_t)nw << I2C_CR2_NBYTES_Pos) | (nr ? 0 : I2C_CR2_AUTOEND) | I2C_CR2_START;
+        for (size_t i = 0; i < nw && res == I2C_OK; i++) {
+            res = i2c3_wait(I2C_ISR_TXIS, t0, budget, true);
+            if (res == I2C_OK) I2C3->TXDR = w[i];
+        }
+        if (res == I2C_OK) res = i2c3_wait(nr ? I2C_ISR_TC : I2C_ISR_STOPF, t0, budget, true);
+    }
+    if (res == I2C_OK && nr) {
+        I2C3->CR2 = sadd | I2C_CR2_RD_WRN | ((uint32_t)nr << I2C_CR2_NBYTES_Pos) | I2C_CR2_AUTOEND | I2C_CR2_START;
+        for (size_t i = 0; i < nr && res == I2C_OK; i++) {
+            res = i2c3_wait(I2C_ISR_RXNE, t0, budget, false);
+            if (res == I2C_OK) r[i] = (uint8_t)I2C3->RXDR;
+        }
+        if (res == I2C_OK) res = i2c3_wait(I2C_ISR_STOPF, t0, budget, false);
+    }
+    if (res == I2C_NACK && i2c3_wait(I2C_ISR_STOPF, t0, budget, false) != I2C_OK) res = I2C_TIMEOUT;
+    if (res == I2C_TIMEOUT) i2c3_recover();
+    I2C3->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+    return res;
+}
+
+static void i2c3_init(void)
+{
+    RCC_PeriphCLKInitTypeDef p = {0};
+    p.PeriphClockSelection = RCC_PERIPHCLK_I2C3;
+    p.I2c3ClockSelection = RCC_I2C3CLKSOURCE_HSI;   /* 16 MHz, independent of the PLL */
+    if (HAL_RCCEx_PeriphCLKConfig(&p) != HAL_OK) Error_Handler();
+    __HAL_RCC_I2C3_CLK_ENABLE();
+    hi2c3.Instance = I2C3;
+    hi2c3.Init.Timing = 0x10320309;                 /* 400 kHz at 16 MHz (RM0440 timing example) */
+    hi2c3.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    hi2c3.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    hi2c3.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    hi2c3.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+    if (HAL_I2C_Init(&hi2c3) != HAL_OK) Error_Handler();   /* timing and filter only: transfers are ours */
+    HAL_I2CEx_ConfigAnalogFilter(&hi2c3, I2C_ANALOGFILTER_ENABLE);
+    cbus_init(&cbus, (i2c_raw_t){i2c3_raw, NULL}, U2_I2C_ADDR, CARD_EEPROM_ADDR);
+}
+
+/* one bounded piece of card-bus work (cbus.c), before sample() so a U2 result lands in this tick */
+static void card_bus_tick(void)
+{
+    uint32_t sr = TIM2->SR;
+    bool int_pending = (sr & TIM_SR_CC4IF) != 0;
+    if (int_pending) {
+        if (sr & TIM_SR_CC4OF) TIM2->SR = ~TIM_SR_CC4OF;  /* results were missed; the newest INT is used */
+        u2_int_us = TIM2->CCR4;                          /* clears CC4IF */
+    }
+    cbus_tick(&cbus, guard.tick, app.armed, app_u2_mode(&app), int_pending, &cb_out);
+}
+
+/* card jobs: started only while disarmed (the app reserves the bench until app_card_result) */
+static void card_jobs(void)
+{
+    if (cb_out.job_done) {
+        card_req_t req = cb_out.job_kind == CBUS_JOB_WRITE ? CARD_REQ_WRITE : CARD_REQ_READ;
+        app_card_result(&app, req, cb_out.job_st, cb_out.job_st == CARD_OK ? &cb_out.job_info : NULL);
+    }
+    if (!cbus_job_busy(&cbus) && !app.armed) {
+        card_req_t req = app_card_take(&app);
+        if (req != CARD_REQ_NONE)
+            cbus_start_job(&cbus, req == CARD_REQ_WRITE ? CBUS_JOB_WRITE : CBUS_JOB_READ, &app.card_new);
+    }
+}
+
+/* USB start / stop on the debounced PA9 edges from the TIM7 guard */
+static void usb_service(void)
+{
+    HAL_NVIC_DisableIRQ(TIM7_DAC_IRQn);
+    uint8_t ev = guard_take_events(&guard);
+    HAL_NVIC_EnableIRQ(TIM7_DAC_IRQn);
+    if ((ev & GUARD_EV_DISCONNECT) && usb_up) {
+        USBD_Stop(&usbd);                              /* pull-up off (the ISR already cleared DPPU) */
+        USBD_DeInit(&usbd);
+        cdc_flush();
+        rx_tail = rx_head;                             /* half-received commands are void */
+        memset(&rx_lb, 0, sizeof rx_lb);
+        usb_up = false;
+    }
+    if ((ev & GUARD_EV_CONNECT) && !usb_up && guard.vb.present) {
+        USBD_Init(&usbd, &FS_Desc, DEVICE_FS);
+        USBD_RegisterClass(&usbd, &USBD_CDC);
+        USBD_CDC_RegisterInterface(&usbd, &cdc_fops);
+        USBD_Start(&usbd);
+        usb_up = true;
+    }
+}
+
 /* ------------------------------------------------------------ TMC2209 */
 static void tmc_init(void)
 {
@@ -323,6 +545,7 @@ static void iwdg_init(void)
 void TIM6_DAC_IRQHandler(void)
 {
     TIM6->SR = ~TIM_SR_UIF;
+    if (!guard_steps_ok(&guard)) return;            /* detach or late supervision: no steps (guard.c) */
     int s = zaxis_tick(&app.z);
     if (s) {
         HAL_GPIO_WritePin(PIN_DIR, s > 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);   /* + = up */
@@ -341,6 +564,13 @@ void TIM7_DAC_IRQHandler(void)
     snap_t_us = TIM2->CNT;
     snap_enc16 = (uint16_t)TIM3->CNT;
     HAL_ADC_Start(&hadc1);
+    snap_ssi = ssi_read24();
+    bool vbus = (GPIOA->IDR & GPIO_PIN_9) != 0;
+    uint8_t had = guard.inhibit;
+    if (guard_isr_tick(&guard, vbus)) {
+        GPIOB->BSRR = GPIO_PIN_11;                  /* ~EN high: driver off now, not at the next main loop */
+        if ((guard.inhibit & GUARD_DETACH) && !(had & GUARD_DETACH)) USB->BCDR &= ~USB_BCDR_DPPU;
+    }
     tick_pending++;
 }
 
@@ -366,7 +596,26 @@ static void sample(sensors_t *s)
     s->estop_open = HAL_GPIO_ReadPin(PIN_EN) == GPIO_PIN_RESET && HAL_GPIO_ReadPin(PIN_EN_SENSE) == GPIO_PIN_SET;
     s->lim_up = HAL_GPIO_ReadPin(PIN_LIM_UP) == LIMIT_ACTIVE_LEVEL;
     s->lim_dn = HAL_GPIO_ReadPin(PIN_LIM_DN) == LIMIT_ACTIVE_LEVEL;
-    /* not in the skeleton yet: SSI, U2, card EEPROM (sensors_t zeroed = absent) */
+    as5311_t a = as5311_parse(snap_ssi);
+    s->ssi_valid = a.valid;
+    s->ssi_nm = a.nm;
+    s->enc_warn = a.warn;
+    s->u2_found = cbus.tmag.present;
+    s->u2_present = tmag_ok(&cbus.tmag);
+    s->u2_errors = cbus.tmag.errors;
+    if (cb_out.u2_new) {
+        const tmag_sample_t *m = &cb_out.u2;
+        s->u2_new = true;
+        s->u2_xyz = m->xyz;
+        s->bz_nt = U2_BENCH_Z(m->x_nt, m->y_nt, m->z_nt);
+        if (m->xyz) {
+            s->bx_nt = U2_BENCH_X(m->x_nt, m->y_nt, m->z_nt);
+            s->by_nt = U2_BENCH_Y(m->x_nt, m->y_nt, m->z_nt);
+        }
+        s->u2_t_us = u2_int_us - tmag_axis_offset_us(cbus.tmag.mode, 2);   /* time of the Z conversion */
+    }
+    s->usb_detached = !guard.vb.present;
+    s->overdue = (guard.inhibit & GUARD_LATE) != 0;
 }
 
 int main(void)
@@ -378,15 +627,16 @@ int main(void)
     adc_init();
     ads_init();
     tmc_init();
-    USBD_Init(&usbd, &FS_Desc, DEVICE_FS);
-    USBD_RegisterClass(&usbd, &USBD_CDC);
-    USBD_CDC_RegisterInterface(&usbd, &cdc_fops);
-    USBD_Start(&usbd);
+    ssi_init();
+    i2c3_init();
+    /* USB is started by usb_service() once PA9 shows VBUS: no pull-up on D+ without a host */
 
     sensors_t s;
     snap_t_us = TIM2->CNT;
     sample(&s);
     app_init(&app, &s, out_line, NULL);
+    cbus_start_job(&cbus, CBUS_JOB_READ, NULL);       /* U2 probe + card ID over the first ticks */
+    app.card_busy = true;                              /* (the CARD line is dropped: no host yet) */
     iwdg_init();
     HAL_TIM_Base_Start_IT(&htim6);
     HAL_TIM_Base_Start_IT(&htim7);
@@ -403,13 +653,27 @@ int main(void)
             rx_tail++;
         }
         if (tick_pending != done) {
+            /* behind (a long USB burst, the boot): run the newest tick only.  Replaying old ticks would
+             * count back-to-back reads of one snapshot as elapsed milliseconds; the lost ticks are what
+             * guard.c measures (> GUARD_LATE_MS: steps stopped, FAULT OVERDUE if moving) */
+            uint32_t pend = tick_pending;
+            if (pend - done > 1) done = pend - 1;
             done++;
+            usb_service();
+            card_bus_tick();
             sample(&s);
             HAL_NVIC_DisableIRQ(TIM6_DAC_IRQn);
             app_tick_1ms(&app, &s);
             HAL_NVIC_EnableIRQ(TIM6_DAC_IRQn);
-            /* the e-stop loop is in series with this output: closing ~EN here cannot override it */
-            HAL_GPIO_WritePin(PIN_EN, app_driver_on(&app) ? GPIO_PIN_RESET : GPIO_PIN_SET);
+            card_jobs();
+            /* ~EN: the e-stop loop is in series with this output, and the TIM7 guard forces it high on a
+             * detach or late supervision; with TIM7 masked the guard cannot change between check and write */
+            HAL_NVIC_DisableIRQ(TIM7_DAC_IRQn);
+            guard_served(&guard);
+            guard_release(&guard, app.armed);
+            bool on = app_driver_on(&app) && guard_steps_ok(&guard);
+            HAL_GPIO_WritePin(PIN_EN, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+            HAL_NVIC_EnableIRQ(TIM7_DAC_IRQn);
             HAL_GPIO_WritePin(PIN_LED, app.st == ST_FAULT ? GPIO_PIN_SET : GPIO_PIN_RESET);
             HAL_IWDG_Refresh(&hiwdg);
         }

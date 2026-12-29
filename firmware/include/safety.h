@@ -17,6 +17,8 @@ typedef enum {
     FAULT_FOLLOWING,    /* encoder does not follow the profile */
     FAULT_TIMEOUT,      /* motion took longer than its limit */
     FAULT_HEARTBEAT,    /* no HB from the host while moving */
+    FAULT_VBUS,         /* USB unplugged (PA9 VBUS_SENSE low) while moving: the host is gone */
+    FAULT_OVERDUE,      /* the main loop missed supervision ticks while moving (guard.c stopped the steps) */
     FAULT_COUNT
 } fault_t;
 
@@ -50,6 +52,8 @@ typedef struct {
     bool following_ok;
     uint32_t move_age_ms, move_limit_ms;
     uint32_t hb_age_ms;
+    bool usb_detached;          /* VBUS gone (debounced): treated like heartbeat loss */
+    bool overdue;               /* guard.c: supervision was late (steps already stopped) */
 } safety_in_t;
 
 void safety_defaults(safety_cfg_t *c);

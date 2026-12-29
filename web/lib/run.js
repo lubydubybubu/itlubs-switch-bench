@@ -78,6 +78,7 @@ export class PressSession {
         r.lines.push(m);
         return null;
       case 'M':
+      case 'B':
         r.lines.push(m);
         return null;
       case 'BAD':

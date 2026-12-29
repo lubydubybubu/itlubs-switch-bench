@@ -8,7 +8,7 @@
 #define LC_OFFSET   12345        /* load cell zero code */
 
 /* replies and events are kept; stream lines (S, F, M) are only counted */
-static char lines[4096][128];
+static char lines[4096][256];
 static int nlines;
 static long nstream[3];
 static int drop_every;     /* refuse every n-th stream line (a full transport) */
@@ -22,7 +22,7 @@ static int out(void *ctx, const char *l)
         return 0;
     }
     if (getenv("DBG")) fprintf(stderr, "< %s\n", l);
-    if (nlines < 4096) snprintf(lines[nlines++], 128, "%s", l);
+    if (nlines < 4096) snprintf(lines[nlines++], 256, "%s", l);
     return 0;
 }
 static const char *find(const char *prefix)
@@ -51,6 +51,9 @@ typedef struct {
     int no_switch;     /* nothing under the tip */
     double extra_mgf;  /* an external load on the cell (a hand, a jammed part) */
     int lc_err;        /* SPI transfer failing */
+    int unplugged;     /* USB cable pulled (VBUS_SENSE low) */
+    int u2_zonly;      /* U2 results are Z only (press mode) */
+    int overdue;       /* guard.c reports late supervision */
     int32_t lc_off;    /* load cell zero code (drifts in the tare-shift case) */
     long steps_off;    /* steps the profile emitted while the driver was off (must stay 0) */
 } bench_t;
@@ -86,7 +89,11 @@ static void sense(bench_t *b)
     else { s->lc_new = true; s->lc_age_us = 300; s->lc_raw = b->lc_off + (int32_t)(f * 1000000.0 / 466000); s->lc_t_us = b->t_us - 300; }
     s->hall = (uint16_t)(1810 - (b->st.pos_nm < STUB_NM ? (STUB_NM - b->st.pos_nm) / 3040 : 0));
     s->u2_new = b->u2_period && (b->ms % b->u2_period) == 0;
+    s->u2_xyz = !b->u2_zonly;
+    s->usb_detached = b->unplugged;
     s->u2_present = b->u2_period != 0;
+    s->u2_found = s->u2_present;
+    s->overdue = b->overdue;
     s->bx_nt = 41000; s->by_nt = -2000; s->bz_nt = 5400000; s->u2_t_us = b->t_us - 100;
 }
 
@@ -650,6 +657,178 @@ int main(void)
     CHECK(count("FAULT UNHOMED") == 1);
     app_line(&a, "PRESS 500");
     CHECK(!strcmp(lines[nlines - 1], "ERR PRESS not_homed"));
+
+
+    /* ---- USB detach (PA9 VBUS_SENSE low) = host gone: like heartbeat loss ---- */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    b.unplugged = 1;                      /* idle: nothing happens */
+    run(&a, &b, 100);
+    CHECK(!find("FAULT") && a.st == ST_IDLE && !app_driver_on(&a));
+    b.unplugged = 0;
+    run(&a, &b, 10);
+    app_line(&a, "PRESS 500");
+    run(&a, &b, 800);
+    b.unplugged = 1;                      /* cable pulled mid-press; HB lines still "arrive" in the sim */
+    CHECK(run_until(&a, &b, "FAULT VBUS", 3));
+    CHECK(!app_driver_on(&a) && a.st == ST_FAULT && (a.latched & (1u << FAULT_VBUS)) && !a.zero_valid);
+    p = b.st.pos_nm;
+    run(&a, &b, 500);
+    CHECK(b.st.pos_nm == p);
+    b.unplugged = 0;                      /* re-plugged: the fault is still latched, STATUS shows it */
+    run(&a, &b, 10);
+    CHECK(a.st == ST_FAULT);
+    app_line(&a, "STATUS");
+    CHECK(strstr(lines[nlines - 1], "fault=VBUS") != NULL);
+    app_line(&a, "PRESS 500");
+    CHECK(!strcmp(lines[nlines - 1], "ERR PRESS fault=VBUS"));
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "OK CLEAR"));
+    app_line(&a, "PRESS 500");
+    CHECK(!strcmp(lines[nlines - 1], "ERR PRESS not_zeroed"));
+    /* detach during a load-cell retreat aborts it */
+    app_line(&a, "ZERO");
+    CHECK(run_until(&a, &b, "DONE ZERO", 120000));
+    app_line(&a, "PRESS 500");
+    run(&a, &b, 1800);
+    b.drdy_dead = 1;
+    CHECK(run_until(&a, &b, "FAULT LOADCELL", 20));
+    run(&a, &b, 100);
+    b.unplugged = 1;
+    CHECK(run_until(&a, &b, "RETREAT_ABORT VBUS", 3));
+    CHECK(!app_driver_on(&a) && (a.latched & (1u << FAULT_VBUS)));
+    b.unplugged = 0;
+    b.drdy_dead = 0;
+
+    /* ---- U2 mode follows the state; Z-only results stream as B lines and are not HOLD sets ---- */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    CHECK(app_u2_mode(&a) == TMAG_REST);
+    b.u2_period = 1;
+    b.u2_zonly = 1;
+    nlines = 0;
+    app_line(&a, "STREAM 1");
+    run(&a, &b, 10);
+    CHECK(nstream[2] == 0);               /* no M lines from Z-only results */
+    app_line(&a, "PRESS 500");
+    CHECK(app_u2_mode(&a) == TMAG_PRESS);
+    run(&a, &b, 10);
+    app_line(&a, "STOP");
+    run(&a, &b, 200);
+    CHECK(app_u2_mode(&a) == TMAG_REST);
+    app_line(&a, "HOLD 100");
+    run(&a, &b, 150);
+    CHECK(find("HOLD n=0 "));             /* Z-only results are not X/Y/Z sets */
+    b.u2_zonly = 0;
+    app_line(&a, "HOLD 100");
+    run(&a, &b, 150);
+    CHECK(find("HOLD n=100 bx=41000 by=-2000 bz=5400000"));
+
+    /* ---- card: CARD asks main.c for a read; CARDSET validates and asks for a write ---- */
+    setup(&a, &b);
+    app_line(&a, "CARD");
+    CHECK(a.card_req == CARD_REQ_READ);
+    app_card_result(&a, CARD_REQ_READ, CARD_BLANK, NULL);
+    CHECK(!strcmp(lines[nlines - 1], "CARD none status=blank u2_found=0"));
+    CHECK(a.card_req == CARD_REQ_NONE);
+    app_line(&a, "CARDSET 42 1 1 16000 2048 1000000");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET bad_args"));
+    app_line(&a, "CARDSET 42 3 1 16000 2048 1000000 1330");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET u1"));
+    app_line(&a, "CARDSET 1000000 1 1 16000 2048 1000000 1330");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET serial"));   /* sn is SB + 6 digits: no aliasing */
+    app_line(&a, "CARDSET 42 1 1 16000 2048 3000000 1330");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET u2_gain"));
+    CHECK(a.card_req == CARD_REQ_NONE);
+    app_line(&a, "CARDSET 42 1 1 16000 2048 1001000 1330");
+    CHECK(a.card_req == CARD_REQ_WRITE);
+    CHECK(!strcmp(a.card_new.sn, "SB000042") && !strcmp(a.card_new.u1, "MT9102ET") && a.card_new.u2);
+    CHECK(a.card_new.u2_gain_ppm == 1001000 && a.card_new.die_um == 1330);
+    app_card_result(&a, CARD_REQ_WRITE, CARD_BUS, NULL);
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET bus"));
+    app_line(&a, "CARDSET 42 1 1 16000 2048 1001000 1330");
+    app_card_result(&a, CARD_REQ_WRITE, CARD_OK, &a.card_new);
+    CHECK(!strcmp(lines[nlines - 2], "OK CARDSET"));
+    CHECK(!strcmp(lines[nlines - 1], "CARD sn=SB000042 u1=MT9102ET u2=1 u2_found=0 sens=16000 zero=2048 gain=1001000 die=1330"));
+    app_line(&a, "STATUS");
+    CHECK(strstr(lines[nlines - 1], " card=SB000042") != NULL);
+    /* CARDSET refused while moving / faulted (one authorization predicate) */
+    app_line(&a, "HOME");
+    app_line(&a, "CARDSET 42 1 1 16000 2048 1001000 1330");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET busy st=HOMING"));
+    app_line(&a, "CARD");                  /* no card bus maintenance while armed */
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARD busy st=HOMING"));
+    CHECK(a.card_req == CARD_REQ_NONE && app_card_take(&a) == CARD_REQ_NONE);
+
+    /* ---- a queued CARDSET reserves the bench: CARDSET + RAISE in one RX batch never overlap ---- */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    app_line(&a, "CARDSET 42 1 1 16000 2048 1001000 1330");
+    app_line(&a, "RAISE 1000");
+    CHECK(!strcmp(lines[nlines - 1], "ERR RAISE busy card"));
+    app_line(&a, "CARD");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARD busy card"));   /* no conflicting second request */
+    run(&a, &b, 1);
+    CHECK(app_card_take(&a) == CARD_REQ_WRITE && a.card_busy);
+    p = b.st.pos_nm;
+    for (int i = 0; i < 40; i++) {         /* the job runs over ~40 ticks; nothing may arm meanwhile */
+        app_line(&a, "PRESS 500");
+        CHECK(!strcmp(lines[nlines - 1], "ERR PRESS busy card"));
+        run(&a, &b, 1);
+        CHECK(!app_driver_on(&a) && !a.armed);
+    }
+    CHECK(b.st.pos_nm == p && b.steps_off == 0);
+    app_card_result(&a, CARD_REQ_WRITE, CARD_OK, &a.card_new);
+    CHECK(!a.card_busy);
+    app_line(&a, "RAISE 1000");
+    CHECK(!strcmp(lines[nlines - 1], "OK RAISE"));
+    run(&a, &b, 1500);
+    /* a fault between enqueue and execution cancels the write */
+    app_line(&a, "CARDSET 43 1 1 16000 2048 1001000 1330");
+    b.estop = 1;
+    run(&a, &b, 1);
+    CHECK(find("FAULT ESTOP") && find("ERR CARDSET cancelled fault"));
+    CHECK(app_card_take(&a) == CARD_REQ_NONE && !a.card_busy);
+    b.estop = 0;
+    run(&a, &b, 2);
+    app_line(&a, "CLEAR");
+    /* and so does a detach (the read too) */
+    app_line(&a, "CARD");
+    b.unplugged = 1;
+    run(&a, &b, 1);
+    CHECK(find("ERR CARD cancelled detached") && app_card_take(&a) == CARD_REQ_NONE);
+    b.unplugged = 0;
+
+    /* ---- overload and detach in the same tick: the overload retreat never starts ---- */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    app_line(&a, "PRESS 500");
+    run(&a, &b, 1800);                    /* on the switch */
+    CHECK(a.st == ST_PRESSING && b.st.pos_nm < STUB_NM);
+    b.extra_mgf = 300000;
+    b.unplugged = 1;
+    run(&a, &b, 1);
+    CHECK(find("FAULT OVERLOAD") && find("RETREAT_ABORT VBUS"));
+    CHECK(!a.armed && !a.retreat && !app_driver_on(&a) && (a.latched & (1u << FAULT_VBUS)));
+    p = b.st.pos_nm;
+    run(&a, &b, 200);
+    CHECK(b.st.pos_nm == p);
+    b.extra_mgf = 0;
+    b.unplugged = 0;
+
+    /* ---- overdue supervision (guard.c stopped the steps) faults a moving bench, not an idle one ---- */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    b.overdue = 1;
+    run(&a, &b, 5);
+    CHECK(!find("FAULT"));
+    b.overdue = 0;
+    app_line(&a, "RAISE 2000");
+    run(&a, &b, 100);
+    b.overdue = 1;
+    CHECK(run_until(&a, &b, "FAULT OVERDUE", 2));
+    CHECK(!app_driver_on(&a) && (a.latched & (1u << FAULT_OVERDUE)));
+    b.overdue = 0;
 
     /* lossy drive (2 % short over the 15 mm homing travel): still lands on the encoder */
     setup(&a, &b);

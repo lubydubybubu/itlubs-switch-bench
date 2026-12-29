@@ -57,6 +57,13 @@ int cdc_line(const char *s, bool bulk)
     return 0;
 }
 
+/* main loop only (it owns tail in cdc_poll too): drop the backlog after a detach */
+void cdc_flush(void)
+{
+    dtr = 0;
+    tail = head;
+}
+
 void cdc_poll(void)
 {
     USBD_CDC_HandleTypeDef *h = usbd.pClassData;

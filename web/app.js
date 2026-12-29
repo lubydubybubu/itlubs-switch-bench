@@ -42,7 +42,7 @@ function onLine(line) {
   if (!m) return;
   const run = st.press.feed(m);
   if (run) finishPress(run);
-  if (m.type === 'S' || m.type === 'F' || m.type === 'M') {
+  if (m.type === 'S' || m.type === 'F' || m.type === 'M' || m.type === 'B') {
     if (m.type === 'S') $('chipZ').textContent = `z ${(m.z / 1e6).toFixed(3)} mm`;
     return;
   }
@@ -52,7 +52,7 @@ function onLine(line) {
   }
   if (m.type === 'STATUS') {
     st.board = m;
-    $('chipState').textContent = `${m.st}${m.homed ? '' : ' (원점 전)'}`;
+    $('chipState').textContent = `${m.st}${m.homed ? '' : ' (원점 전)'}${m.encWarn ? ' · 엔코더 경고' : ''}`;
     $('chipZ').textContent = `z ${(m.z / 1e6).toFixed(3)} mm`;
     $('connPill').dataset.kind = m.st === 'FAULT' ? 'fault' : 'on';
     return;
@@ -63,7 +63,9 @@ function onLine(line) {
       if (m.proto !== PROTO_VERSION) log(`프로토콜 ${m.proto} (페이지는 ${PROTO_VERSION}): 펌웨어를 맞추세요`);
       break;
     case 'CARD':
-      $('chipCard').textContent = m.present ? `카드 ${m.sn} ${m.u1}${m.u2 === '1' ? ' + U2' : ''}` : '카드 없음';
+      $('chipCard').textContent = m.present
+        ? `카드 ${m.sn} ${m.u1}${m.u2 === 1 ? (m.u2_found === 1 ? ' + U2' : ' + U2 (응답 없음)') : ''}`
+        : `카드 없음${m.status && m.status !== 'absent' ? ` (${m.status})` : ''}`;
       break;
     case 'FAULT':
       $('connPill').dataset.kind = 'fault';

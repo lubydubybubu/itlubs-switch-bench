@@ -10,6 +10,7 @@ static const struct { const char *w; cmd_id_t id; int min, max; } CMDS[] = {
     {"STOP", CMD_STOP, 0, 0}, {"CLEAR", CMD_CLEAR, 0, 0}, {"HB", CMD_HB, 0, 0}, {"CARD", CMD_CARD, 0, 0},
     {"STREAM", CMD_STREAM, 1, 1}, /* 0 / 1 */
     {"LCAL", CMD_LCAL, 1, 1},     /* load cell gain, ngf per ADS1220 code */
+    {"CARDSET", CMD_CARDSET, 7, 7}, /* serial, U1 code, U2 fitted, U1 uV/mT, U1 zero, U2 gain ppm, die um */
 };
 
 static int parse_int(const char **p, int32_t *out)

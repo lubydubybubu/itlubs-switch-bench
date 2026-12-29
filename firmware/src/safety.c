@@ -36,6 +36,8 @@ fault_t safety_check(const safety_cfg_t *c, const safety_in_t *in)
     }
     if (in->moving) {
         if (in->move_limit_ms && in->move_age_ms > in->move_limit_ms) return FAULT_TIMEOUT;
+        if (in->usb_detached) return FAULT_VBUS;
+        if (in->overdue) return FAULT_OVERDUE;
         if (in->hb_age_ms > c->heartbeat_ms) return FAULT_HEARTBEAT;
     }
     return FAULT_NONE;
@@ -45,7 +47,7 @@ const char *fault_name(fault_t f)
 {
     static const char *const n[FAULT_COUNT] = {"NONE", "ESTOP", "LIMIT_UP", "LIMIT_DN", "OVERLOAD", "LOADCELL",
                                                 "ENCODER", "SOFTLIMIT", "UNHOMED", "SPEED", "FOLLOWING",
-                                                "TIMEOUT", "HEARTBEAT"};
+                                                "TIMEOUT", "HEARTBEAT", "VBUS", "OVERDUE"};
     return (unsigned)f < FAULT_COUNT ? n[f] : "?";
 }
 

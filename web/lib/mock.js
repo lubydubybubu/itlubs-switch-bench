@@ -97,9 +97,9 @@ export class MockBoard {
       case '': case 'HB': return;
       case 'HELLO': this.out('HELLO switch-bench fw=mock proto=1'); return;
       case 'STATUS':
-        this.out(`STATUS st=${this.state} z=${Math.round(this.z())} homed=${this.homed ? 1 : 0} fault=NONE f=${Math.round(this.force())} hall=${hallCode(this.pos, this.sw)} stub=${this.stub ?? 0} u2=1 lc=1 armed=${this.job && this.job.kind !== 'hold' ? 1 : 0} lost=${this.lost} missed=0`);
+        this.out(`STATUS st=${this.state} z=${Math.round(this.z())} homed=${this.homed ? 1 : 0} fault=NONE f=${Math.round(this.force())} hall=${hallCode(this.pos, this.sw)} stub=${this.stub ?? 0} u2=1 lc=1 armed=${this.job && this.job.kind !== 'hold' ? 1 : 0} lost=${this.lost} missed=0 ssi=1 enc_warn=0 card=SB000001 u2_err=0`);
         return;
-      case 'CARD': this.out('CARD sn=MOCK0001 u1=MT9102ET u2=1'); return;
+      case 'CARD': this.out('CARD sn=SB000001 u1=MT9102ET u2=1 u2_found=1 sens=16000 zero=2048 gain=1000000 die=1330'); return;
       case 'STREAM': this.stream = a[0] === 1; this.out(`OK STREAM ${this.stream ? 1 : 0}`); return;
       case 'CLEAR': this.out('OK CLEAR'); return;
       case 'STOP':
@@ -213,13 +213,16 @@ export class MockBoard {
       }
     }
     const streaming = this.stream || this.state === 'PRESSING' || this.state === 'ZEROING';
-    const u2Now = this.t % 4000 === 0;
+    // U2 like the firmware: Z only at 1 kHz during touch-off and presses (B), XYZ at 250 Hz otherwise (M)
+    const pressMode = this.state === 'PRESSING' || this.state === 'ZEROING';
+    const u2Now = !pressMode && this.t % 4000 === 0;
     if (streaming) {
       const hall = hallCode(this.pos, this.sw) + Math.round(this.noise(1));
       this.outStream(`S ${this.t >>> 0} ${Math.round(this.z())} ${hall}`);
       const f = this.force();
       this.outStream(`F ${(this.t - 300) >>> 0} ${Math.round(f * 1e6 / 466000)} ${Math.round(f)}`);
     }
+    if (pressMode && this.t % 1000 === 0) this.outStream(`B ${(this.t - 50) >>> 0} ${this.u2()[2]}`);
     if (u2Now) {
       const [bx, by, bz] = this.u2();
       if (streaming) this.outStream(`M ${(this.t - 100) >>> 0} ${bx} ${by} ${bz}`);

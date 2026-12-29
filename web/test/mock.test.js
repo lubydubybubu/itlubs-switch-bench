@@ -32,6 +32,9 @@ test('virtual board: home, zero, press, analysis end to end', () => {
   lines.length = 0;
   b.write('PRESS 500 150 3');
   assert.ok(until((l) => l.type === 'DONE' && l.cmd === 'PRESS'));
+  // U2 in press mode during the run: Z-only B lines at 1 kHz, no M lines
+  assert.ok(lines.filter((l) => l.type === 'B').length > 100);
+  assert.equal(lines.filter((l) => l.type === 'M').length, 0);
   const strokes = downStrokes(lines);
   assert.equal(strokes.length, 3);
   for (const s of strokes) {

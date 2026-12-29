@@ -12,6 +12,7 @@
 #define PIN_ADS_MOSI    GPIOA, GPIO_PIN_7
 #define PIN_ADS_CS      GPIOB, GPIO_PIN_4
 #define PIN_ADS_DRDY    GPIOA, GPIO_PIN_15  /* TIM2_CH1 */
+#define PIN_VBUS_SENSE  GPIOA, GPIO_PIN_9   /* USB VBUS through a divider: high = host attached */
 #define PIN_STEP        GPIOA, GPIO_PIN_8   /* TIM1_CH1 (driven as GPIO by the step tick here) */
 #define PIN_DIR         GPIOB, GPIO_PIN_0
 #define PIN_TRIG        GPIOB, GPIO_PIN_1   /* link TRIG out, TIM3_CH4 (follow-up) */

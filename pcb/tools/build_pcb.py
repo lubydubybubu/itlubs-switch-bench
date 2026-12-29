@@ -67,7 +67,7 @@ CARD = dict(
 
 W, H = 100.0, 80.0
 MAIN = dict(
-    name="main-board", layers=4, thickness=1.6, rev="0.2",
+    name="main-board", layers=4, thickness=1.6, rev="0.3",
     outline=(0.0, 0.0, W, H),
     fixed={
         # left edge: USB-C (opening to the edge)
@@ -108,6 +108,8 @@ MAIN = dict(
         "D1": (78.3, 20.6, 270, "F"),      # SS34 across +12V at the eFuse OUT pins (TPS2660 12.1)
         "C1": (83.0, 22.5, 0, "F"),        # 330 uF THT bulk right above the TMC2209 VS pins (22, 28), 6 mm
         "D3": (30.0, 38.0, 0, "F"), "D4": (14.0, 22.0, 0, "F"),
+        # rev 0.3: VBUS soft start between the USB-C / ESD and D4's anode (pad 2, right), CT cap at pin 4
+        "U9": (17.4, 16.6, 0, "F"), "C48": (17.4, 19.5, 180, "F"),
         "H1": (3.5, 3.5, 0, "F"), "H2": (W - 3.5, 3.5, 0, "F"), "H3": (3.5, H - 3.5, 0, "F"),
         "H4": (W - 3.5, H - 3.5, 0, "F"),
     },
@@ -183,8 +185,9 @@ NETCLASS_RULES = {
         # motor / sense / VS nets end on 0.25 mm QFN-28 pads at 0.5 mm pitch: 0.3 mm tracks (about 1 A rms
         # on 1 oz outer copper for a 10 K rise; the Z motor runs well below that, see pcb/README.md)
         ("Motor", ["+12V", "/Motion/MOT_*", "/Motion/TMC_BR*", "/Motion/TMC_VCP"]),
-        ("Power", ["+5V", "+3V3", "+3V3A", "/Power/+5V_BUCK", "/Power/BUCK_SW", "VBUS", "/Motion/TMC_5V"]),
-        ("USB", ["USB_D*"]),
+        # full hierarchical names: rev 0.2 had "VBUS" / "USB_D*", which matched nothing (/MCU/VBUS, /MCU/USB_D*)
+        ("Power", ["+5V", "+3V3", "+3V3A", "/Power/+5V_BUCK", "/Power/BUCK_SW", "/MCU/VBUS", "VBUS_SW", "/Motion/TMC_5V"]),
+        ("USB", ["/MCU/USB_D*"]),
     ],
 }
 

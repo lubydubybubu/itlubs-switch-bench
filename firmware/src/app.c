@@ -25,7 +25,7 @@
 static void outf(app_t *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void outf(app_t *a, const char *fmt, ...)
 {
-    char b[160];
+    char b[256];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
@@ -123,6 +123,19 @@ static void latch(app_t *a, fault_t f)
     }
 }
 
+static safety_in_t safety_input(const app_t *a);
+static bool card_cancel(app_t *a, const char *why);
+static fault_t retreat_blocked(const app_t *a)
+{
+    safety_in_t in = safety_input(a);
+    in.lc_present = false;
+    in.following_ok = true;
+    in.homing = false;
+    in.moving = true;
+    in.move_age_ms = 0;
+    return safety_check(&a->cfg, &in);
+}
+
 static void enter_fault(app_t *a, fault_t f)
 {
     bool contact = contact_state(a);
@@ -139,6 +152,15 @@ static void enter_fault(app_t *a, fault_t f)
         a->retreat = true;
         a->move_t0_ms = a->now_ms;
         a->move_limit_ms = 3000;
+        /* the retreat's own interlocks (fault_tick) are checked before the first step: an overload with
+         * the host gone (detach), late supervision or an open e-stop must not move even one tick */
+        fault_t g = retreat_blocked(a);
+        if (g != FAULT_NONE) {
+            disarm(a);
+            latch(a, g);
+            outf(a, "RETREAT_ABORT %s z=%ld", fault_name(g), (long)z_now(a));
+            return;
+        }
         zaxis_move(&a->z, a->last.enc_nm + RETREAT_NM, 1000000);
     }
 }
@@ -171,6 +193,8 @@ static safety_in_t safety_input(const app_t *a)
     in.move_age_ms = a->now_ms - a->move_t0_ms;
     in.move_limit_ms = a->move_limit_ms;
     in.hb_age_ms = a->now_ms - a->hb_ms;
+    in.usb_detached = s->usb_detached;
+    in.overdue = s->overdue;
     return in;
 }
 
@@ -205,6 +229,7 @@ static bool authorize(app_t *a, const cmd_t *c, unsigned need)
 {
     if (a->latched || a->st == ST_FAULT) { outf(a, "ERR %s fault=%s", c->name, fault_name(a->fault)); return false; }
     if (a->st != ST_IDLE || a->armed) { outf(a, "ERR %s busy st=%s", c->name, state_name(a->st)); return false; }
+    if (a->card_req != CARD_REQ_NONE || a->card_busy) { outf(a, "ERR %s busy card", c->name); return false; }
     if ((need & NEED_HOMED) && !a->homed) { outf(a, "ERR %s not_homed", c->name); return false; }
     if ((need & NEED_ZERO) && !(a->zero_valid && a->homed)) { outf(a, "ERR %s not_zeroed", c->name); return false; }
     if ((need & NEED_LC) && !lc_healthy(a)) { outf(a, "ERR %s loadcell", c->name); return false; }
@@ -227,15 +252,44 @@ void app_line(app_t *a, const char *line)
         return;
     case CMD_STATUS:
         outf(a, "STATUS st=%s z=%ld homed=%d fault=%s f=%ld hall=%u stub=%ld u2=%d lc=%d armed=%d lost=%lu missed=%lu "
-                "zero=%d latched=%lx",
+                "zero=%d latched=%lx ssi=%d enc_warn=%d card=%s u2_err=%lu",
              state_name(a->st), (long)z_now(a), a->homed, fault_name(a->fault), (long)a->force_mgf, a->last.hall,
              a->zero_valid ? (long)a->stub_z_nm : 0L, a->last.u2_present, a->last.lc_present, a->armed,
-             (unsigned long)a->drops, (unsigned long)a->last.lc_missed, a->zero_valid, (unsigned long)a->latched);
+             (unsigned long)a->drops, (unsigned long)a->last.lc_missed, a->zero_valid, (unsigned long)a->latched,
+             a->last.ssi_valid, a->last.enc_warn, a->card.valid ? a->card.sn : card_status_name(a->card_status),
+             (unsigned long)a->last.u2_errors);
         return;
     case CMD_CARD:
-        if (a->card.valid) outf(a, "CARD sn=%s u1=%s u2=%d", a->card.sn, a->card.u1, a->card.u2);
-        else outf(a, "CARD none");
+        /* re-read (cards are swapped): answered by app_card_result.  Never while anything is armed
+         * (a retreat included): the card bus is not touched beyond the U2 sample read during motion */
+        if (a->card_req != CARD_REQ_NONE || a->card_busy) { outf(a, "ERR CARD busy card"); return; }
+        if (a->armed) { outf(a, "ERR CARD busy st=%s", state_name(a->st)); return; }
+        a->card_req = CARD_REQ_READ;
         return;
+    case CMD_CARDSET: {
+        /* program a card: serial, U1 code (1 MT9102ET, 2 MT9101ET), U2 fitted, U1 uV/mT, U1 zero code,
+         * U2 gain ppm, die height um.  authorize(): idle, nothing latched or armed, no card job; the
+         * pending write then reserves the bench until it finishes (app_card_take / app_card_result). */
+        if (!authorize(a, &c, 0)) return;
+        static const char *const u1[] = {"", "MT9102ET", "MT9101ET"};
+        if (c.arg[0] < 0 || c.arg[0] > 999999) { outf(a, "ERR CARDSET serial"); return; }
+        if (c.arg[1] < 1 || c.arg[1] > 2) { outf(a, "ERR CARDSET u1"); return; }
+        if (c.arg[2] < 0 || c.arg[2] > 1) { outf(a, "ERR CARDSET u2"); return; }
+        if (c.arg[3] < 1 || c.arg[3] > 65535 || c.arg[4] < 0 || c.arg[4] > 4095) { outf(a, "ERR CARDSET u1_cal"); return; }
+        if (c.arg[5] < 500000 || c.arg[5] > 2000000) { outf(a, "ERR CARDSET u2_gain"); return; }
+        if (c.arg[6] < 0 || c.arg[6] > 5000) { outf(a, "ERR CARDSET die"); return; }
+        card_info_t *n = &a->card_new;
+        memset(n, 0, sizeof *n);
+        snprintf(n->sn, sizeof n->sn, "SB%06ld", (long)c.arg[0]);
+        snprintf(n->u1, sizeof n->u1, "%s", u1[c.arg[1]]);
+        n->u2 = c.arg[2];
+        n->u1_sens_uv_mt = (uint16_t)c.arg[3];
+        n->u1_zero = (uint16_t)c.arg[4];
+        n->u2_gain_ppm = c.arg[5];
+        n->die_um = (uint16_t)c.arg[6];
+        a->card_req = CARD_REQ_WRITE;
+        return;
+    }
     case CMD_STREAM:
         a->stream = c.arg[0] != 0;
         outf(a, "OK STREAM %d", a->stream);
@@ -536,8 +590,14 @@ void app_tick_1ms(app_t *a, const sensors_t *s)
         else step_states(a);
     }
 
+    /* a queued card request not yet taken is dropped by a fault or a detach (app_card_take also checks) */
+    if (a->card_req != CARD_REQ_NONE && !a->card_busy) {
+        if (s->usb_detached) card_cancel(a, "detached");
+        else if (a->card_req == CARD_REQ_WRITE && a->latched) card_cancel(a, "fault");
+    }
+
     if (a->hold_left_ms) {
-        if (s->u2_new) {
+        if (s->u2_new && s->u2_xyz) {
             a->hold_sum[0] += s->bx_nt;
             a->hold_sum[1] += s->by_nt;
             a->hold_sum[2] += s->bz_nt;
@@ -553,7 +613,69 @@ void app_tick_1ms(app_t *a, const sensors_t *s)
     if (a->stream || a->st == ST_PRESSING || a->st == ST_ZEROING) {
         outf(a, "S %lu %ld %u", (unsigned long)s->t_us, (long)z_now(a), s->hall);
         if (s->lc_new) outf(a, "F %lu %ld %ld", (unsigned long)s->lc_t_us, (long)s->lc_raw, (long)a->force_mgf);
-        if (s->u2_new) outf(a, "M %lu %ld %ld %ld", (unsigned long)s->u2_t_us, (long)s->bx_nt, (long)s->by_nt,
-                            (long)s->bz_nt);
+        if (s->u2_new && s->u2_xyz)
+            outf(a, "M %lu %ld %ld %ld", (unsigned long)s->u2_t_us, (long)s->bx_nt, (long)s->by_nt, (long)s->bz_nt);
+        else if (s->u2_new)
+            outf(a, "B %lu %ld", (unsigned long)s->u2_t_us, (long)s->bz_nt);
     }
+}
+
+tmag_mode_t app_u2_mode(const app_t *a)
+{
+    return (a->st == ST_PRESSING || a->st == ST_ZEROING) ? TMAG_PRESS : TMAG_REST;
+}
+
+static void card_line(app_t *a)
+{
+    const card_info_t *c = &a->card;
+    if (c->valid)
+        outf(a, "CARD sn=%s u1=%s u2=%d u2_found=%d sens=%u zero=%u gain=%ld die=%u", c->sn, c->u1, c->u2,
+             a->last.u2_found, c->u1_sens_uv_mt, c->u1_zero, (long)c->u2_gain_ppm, c->die_um);
+    else
+        outf(a, "CARD none status=%s u2_found=%d", card_status_name(a->card_status), a->last.u2_found);
+}
+
+static bool card_cancel(app_t *a, const char *why)
+{
+    card_req_t r = a->card_req;
+    if (r == CARD_REQ_NONE) return false;
+    a->card_req = CARD_REQ_NONE;
+    outf(a, "ERR %s cancelled %s", r == CARD_REQ_WRITE ? "CARDSET" : "CARD", why);
+    return true;
+}
+
+card_req_t app_card_take(app_t *a)
+{
+    if (a->card_req == CARD_REQ_NONE || a->card_busy) return CARD_REQ_NONE;
+    if (a->armed) { card_cancel(a, "armed"); return CARD_REQ_NONE; }
+    if (a->last.usb_detached) { card_cancel(a, "detached"); return CARD_REQ_NONE; }
+    if (a->card_req == CARD_REQ_WRITE && a->latched) {
+        card_cancel(a, "fault");
+        return CARD_REQ_NONE;
+    }
+    card_req_t r = a->card_req;
+    a->card_req = CARD_REQ_NONE;
+    a->card_busy = true;
+    return r;
+}
+
+void app_card_result(app_t *a, card_req_t req, card_status_t st, const card_info_t *info)
+{
+    a->card_req = CARD_REQ_NONE;
+    a->card_busy = false;
+    if (req == CARD_REQ_WRITE) {
+        if (st != CARD_OK) {
+            outf(a, "ERR CARDSET %s", card_status_name(st));
+            return;
+        }
+        outf(a, "OK CARDSET");
+    }
+    a->card_status = st;
+    if (st == CARD_OK && info) {
+        a->card = *info;
+        a->card.valid = true;
+    } else {
+        memset(&a->card, 0, sizeof a->card);
+    }
+    card_line(a);
 }

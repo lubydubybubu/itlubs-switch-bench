@@ -12,8 +12,16 @@
                pulse: capacitors with CAP_DERATE, diodes / resistors at rating, ICs at absolute maximum (ABS_MAX);
                a part without a rating fails, so a new part on the rail cannot slip in unchecked.  Also the
                eFuse OV / UV pin voltage and its reverse IN-OUT voltage with the input clamped
-  usb attach   capacitance on VBUS / +5V (hard limit USB_CAP_LIMIT) and the charge a cold attach pulls through
-               the LDOs into +3V3 / +3V3A (reported; checked by measurement at bring-up, pcb/README.md)
+  netclasses   every net-class pattern matches at least one net
+  cap nets     every capacitor has exactly the net pair in check_rules.CAP_NETS (a decoupling / timing / soft-start
+               cap on the wrong net fails; tools/test_check_rules.py covers the rule, incl. a grounded CT)
+  usb attach   (rev 0.3) everything behind VBUS is charged through the soft-start load switch (U9): only
+               capacitors, the ESD part, the sense divider and the switch itself may touch VBUS (a diode or regulator
+               there would bypass it); the charge taken directly from VBUS on a cold attach is at most
+               USB_CHARGE_LIMIT (USB 2.0 7.2.4.1: 10 uF x 5 V = 50 uC) and the direct capacitance at most
+               USB_CAP_LIMIT; the ramp current into the capacitance behind the switch (slew SRON / CT, with
+               SR_TOL margin, every downstream rail counted as if it swung the full 5 V) is at most USB_RAMP_LIMIT;
+               the CT capacitor must go from CT to the switch's VIN (TPS22917 9.3.2), not to GND
 
 Prints a table; exits 1 on a failure.
 
@@ -31,6 +39,7 @@ PCBDIR = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from build_pcb import DECOUPLE, NEAR, SECOND  # noqa: E402
 from parts import lcsc_for  # noqa: E402
+from check_rules import CAP_NETS, SOFT_START, cap_net_errors, ct_cap  # noqa: E402
 
 LIMIT = {"small": 4.5, "bulk": 9.0, "shunt": 9.0}       # mm, pad centre to pin centre
 PATH_LIMIT = {"small": 7.0, "bulk": 16.0, "shunt": 16.0}  # shunt: TVS / Schottky on a rail (energy, not HF)  # mm, routed copper path (tracks + vias), when routed
@@ -50,10 +59,15 @@ EXEMPT = {"F1": "PTC: not in the clamp path's voltage stress (trips only on over
           "C31": "TMC2209 charge-pump cap VCP-VS: sees ~5 V, rides on the rail"}
 VIN_MAX = 12.6            # 12 V +5 %
 EFUSE = ("U8", "R28", "R29", "R30", 5.0, 60.0)   # eFuse, ladder top / mid / bottom, OV/UV pin max, IN-OUT max
-# USB attach: nets charged from VBUS on a cold attach, at their voltage
-USB_NETS = {"VBUS": 5.0, "+5V": 4.6, "+3V3": 3.3, "+3V3A": 3.3}
-USB_CAP_LIMIT = 10.0      # uF directly on VBUS / +5V (USB 2.0 7.2.4.1)
-USB_CHARGE_REF = 50.0     # uC, USB 2.0 inrush envelope (reported, measured at bring-up)
+# USB attach (rev 0.3): VBUS -> U9 TPS22917 (CT soft start) -> VBUS_SW -> D4 -> +5V -> LDOs
+USB_VBUS = "VBUS"
+USB_DOWNSTREAM = ("VBUS_SW", "+5V", "+3V3", "+3V3A")   # charged through the switch
+USB_ALLOWED = ("J3", "U5", "U9")   # besides capacitors and the VBUS_SENSE divider resistors
+SRON = 2300.0             # TPS22917 turn-on slew constant at VIN 5 V, (mV/us) x pF (datasheet SLVSDW8B, SR = SRON / CT)
+SR_TOL = 1.5              # margin on the slew constant (process, temperature, CT -10 %)
+USB_CAP_LIMIT = 10.0      # uF directly on VBUS (USB 2.0 7.2.4.1)
+USB_CHARGE_LIMIT = 50.0   # uC taken directly from VBUS on a cold attach (USB 2.0 7.2.4.1 envelope)
+USB_RAMP_LIMIT = 100.0    # mA ramp current behind the switch (one unit load: not an inrush step)
 
 
 def small(fp):
@@ -165,25 +179,68 @@ def check_clamp(board, fp, name):
 def check_usb(board, fp, name):
     if name != "main-board":
         return 0
-    cap = {n: 0.0 for n in USB_NETS}
+    bad = 0
+    nets = (USB_VBUS,) + USB_DOWNSTREAM
+    cap = {n: 0.0 for n in nets}
     for f in board.GetFootprints():
-        if not f.GetReference().startswith("C"):
+        ref = f.GetReference()
+        pads = [short(p.GetNetname()) for p in f.Pads()]
+        if USB_VBUS in pads and not (ref[0] in "CR" or ref in USB_ALLOWED):
+            bad += 1
+            print(f"usb attach: {ref} {f.GetValue()} on {USB_VBUS} bypasses the soft start  FAIL")
+        c = farads(f.GetValue()) if ref.startswith("C") else None
+        if c is None or len(set(pads)) < 2:
             continue
-        c = farads(f.GetValue())
-        nets = [short(p.GetNetname()) for p in f.Pads()]
-        if c is None or "GND" not in nets:
-            continue
-        for n in nets:
+        for n in set(pads):             # any capacitor across a rail and another net loads that rail
             if n in cap:
                 cap[n] += c * 1e6
-    direct = cap["VBUS"] + cap["+5V"]
-    q = sum(cap[n] * v for n, v in USB_NETS.items())
+    direct = cap[USB_VBUS]
+    q = direct * 5.0
+    sw, ctpin, vinpin = SOFT_START[name]
+    ct = None
+    if sw in fp:
+        caps = {f.GetReference(): [p.GetNetname() for p in f.Pads()] for f in board.GetFootprints()
+                if f.GetReference().startswith("C")}
+        ref, msg = ct_cap(caps, fp[sw].FindPadByNumber(ctpin).GetNetname(), fp[sw].FindPadByNumber(vinpin).GetNetname())
+        if msg:
+            bad += 1
+            print(f"usb attach: {sw} CT: {msg}  FAIL")
+        else:
+            ct = farads(fp[ref].GetValue())
+    down = sum(cap[n] for n in USB_DOWNSTREAM)
+    print("usb attach: " + ", ".join(f"{n} {cap[n]:.1f} uF" for n in nets))
     fail = direct > USB_CAP_LIMIT
-    print("usb attach: " + ", ".join(f"{n} {cap[n]:.1f} uF" for n in USB_NETS)
-          + f"; VBUS + 5V {direct:.1f} uF (limit {USB_CAP_LIMIT})" + ("  FAIL" if fail else ""))
-    print(f"usb attach: nominal charge on cold attach {q:.0f} uC (USB 2.0 envelope {USB_CHARGE_REF:.0f} uC; "
-          f"sensor card and DC bias not included) -> measure at bring-up")
-    return int(fail)
+    bad += fail
+    print(f"usb attach: direct on {USB_VBUS} {direct:.1f} uF (limit {USB_CAP_LIMIT})" + ("  FAIL" if fail else ""))
+    fail = q > USB_CHARGE_LIMIT
+    bad += fail
+    print(f"usb attach: direct charge on cold attach {q:.1f} uC (limit {USB_CHARGE_LIMIT:.0f} uC)" + ("  FAIL" if fail else ""))
+    if not ct:
+        return bad
+    sr = SRON / (ct * 1e12) * SR_TOL             # mV/us = V/ms
+    i_ma = down * sr                             # uF x V/ms = mA
+    t_ms = 5.0 / (SRON / (ct * 1e12))
+    fail = i_ma > USB_RAMP_LIMIT
+    bad += fail
+    print(f"usb attach: {sw} CT {ct * 1e9:.1f} nF: 5 V in {t_ms:.1f} ms nominal; {down:.1f} uF behind it at "
+          f"<= {i_ma:.1f} mA (slew x {SR_TOL}, limit {USB_RAMP_LIMIT:.0f} mA)" + ("  FAIL" if fail else ""))
+    return bad
+
+
+def check_netclasses(board, name):
+    """every net-class pattern in the project file names at least one net (rev 0.2 had 'VBUS' and
+    'USB_D*' for /MCU/VBUS and /MCU/USB_D*: the class silently did not apply)"""
+    import fnmatch
+    import json
+    pro = json.load(open(os.path.join(PCBDIR, name, name + ".kicad_pro")))
+    nets = [str(n) for n in board.GetNetsByName().keys()]
+    bad = 0
+    for pat in pro["net_settings"].get("netclass_patterns") or []:
+        m = [n for n in nets if fnmatch.fnmatchcase(n, pat["pattern"])]
+        fail = not m
+        bad += fail
+        print(f"netclass {pat['netclass']:12} {pat['pattern']:18} {len(m)} nets" + ("  FAIL (matches nothing)" if fail else ""))
+    return bad
 
 
 def tomm(v):
@@ -238,6 +295,18 @@ def copper_path(board, net, a, b, tol=0.05):
     return None
 
 
+def check_capnets(board, name):
+    if name not in CAP_NETS:
+        return 0
+    caps = {f.GetReference(): [p.GetNetname() for p in f.Pads()] for f in board.GetFootprints()
+            if f.GetReference().startswith("C")}
+    errs = cap_net_errors(caps, CAP_NETS[name])
+    for e in errs:
+        print(f"cap nets: {e}  FAIL")
+    print(f"cap nets: {len(caps)} capacitors, {len(errs)} on unexpected nets")
+    return len(errs)
+
+
 def main(name="main-board"):
     board = pcbnew.LoadBoard(os.path.join(PCBDIR, name, name + ".kicad_pcb"))
     fp = {f.GetReference(): f for f in board.GetFootprints()}
@@ -276,6 +345,8 @@ def main(name="main-board"):
     bad += check_thermal(board, fp, name)
     bad += check_clamp(board, fp, name)
     bad += check_usb(board, fp, name)
+    bad += check_netclasses(board, name)
+    bad += check_capnets(board, name)
     print("check_layout:", "FAIL" if bad else "ok", f"({bad} failures)")
     return 1 if bad else 0
 

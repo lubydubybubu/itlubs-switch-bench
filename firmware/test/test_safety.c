@@ -39,6 +39,13 @@ int main(void)
     t = ok; t.moving = true; t.move_limit_ms = 100; t.move_age_ms = 101; CHECK_EQ(safety_check(&c, &t), FAULT_TIMEOUT);
     t = ok; t.moving = true; t.hb_age_ms = 1001; CHECK_EQ(safety_check(&c, &t), FAULT_HEARTBEAT);
     t = ok; t.moving = false; t.hb_age_ms = 999999; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);
+    t = ok; t.moving = true; t.usb_detached = true; CHECK_EQ(safety_check(&c, &t), FAULT_VBUS);
+    t = ok; t.moving = true; t.usb_detached = true; t.hb_age_ms = 5000; CHECK_EQ(safety_check(&c, &t), FAULT_VBUS);
+    t = ok; t.moving = false; t.usb_detached = true; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);
+    CHECK(!strcmp(fault_name(FAULT_VBUS), "VBUS"));
+    t = ok; t.moving = true; t.overdue = true; CHECK_EQ(safety_check(&c, &t), FAULT_OVERDUE);
+    t = ok; t.moving = false; t.overdue = true; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);
+    CHECK(!strcmp(fault_name(FAULT_OVERDUE), "OVERDUE"));
     /* priority: e-stop first */
     t = ok; t.estop_open = true; t.force_mgf = 999999; t.lim_dn = true; CHECK_EQ(safety_check(&c, &t), FAULT_ESTOP);
 

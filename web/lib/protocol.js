@@ -28,6 +28,9 @@ export function parseLine(line) {
       return sample(w, ['t', 'code', 'mgf'], s);
     case 'M':
       return sample(w, ['t', 'bx', 'by', 'bz'], s);
+    case 'B':
+      // U2 in press mode (touch-off and presses): Z only, 1 kHz; t is the Z conversion centre
+      return sample(w, ['t', 'bz'], s);
     case 'HELLO': {
       const kv = keyValues(w.slice(2));
       return { type: 'HELLO', device: w[1], fw: kv.fw, proto: Number(kv.proto) };
@@ -38,15 +41,21 @@ export function parseLine(line) {
         type: 'STATUS', st: kv.st, z: Number(kv.z), homed: kv.homed === '1', fault: kv.fault,
         mgf: Number(kv.f), hall: Number(kv.hall), stub: Number(kv.stub), u2: kv.u2 === '1', lc: kv.lc === '1',
         armed: kv.armed === '1', lost: Number(kv.lost), missed: Number(kv.missed), zero: kv.zero === '1',
+        ssi: kv.ssi === '1', encWarn: kv.enc_warn === '1', card: kv.card, u2Err: Number(kv.u2_err),
       };
     }
     case 'HOLD': {
       const kv = keyValues(w.slice(1));
       return { type: 'HOLD', n: Number(kv.n), bx: Number(kv.bx), by: Number(kv.by), bz: Number(kv.bz) };
     }
-    case 'CARD':
-      if (w[1] === 'none') return { type: 'CARD', present: false };
-      return { type: 'CARD', present: true, ...keyValues(w.slice(1)) };
+    case 'CARD': {
+      // CARD sn=.. u1=.. u2=.. u2_found=.. sens=.. zero=.. gain=.. die=..  |  CARD none status=.. u2_found=..
+      if (w[1] === 'none') return { type: 'CARD', present: false, ...numbers(keyValues(w.slice(2))) };
+      const kv = keyValues(w.slice(1));
+      const o = { type: 'CARD', present: true, ...numbers(kv) };
+      o.sn = kv.sn; o.u1 = kv.u1;                // text fields stay strings
+      return o;
+    }
     case 'FAULT': {
       const kv = keyValues(w.slice(2));
       return { type: 'FAULT', fault: w[1], z: Number(kv.z), mgf: Number(kv.f) };
@@ -115,6 +124,12 @@ export const cmd = {
   clear: () => 'CLEAR',
   hb: () => 'HB',
   card: () => 'CARD',
+  /** program the card EEPROM (idle only): serial 0..999999 (sn SBnnnnnn), U1 1 = MT9102ET / 2 = MT9101ET, U2 fitted 0/1,
+   * U1 µV/mT (1..65535) / zero code (0..4095), U2 gain (ppm, 500000..2000000), die height (µm, 0..5000) */
+  cardSet: (serial, u1, u2, sens, zero, gainPpm, dieUm) =>
+    `CARDSET ${check('serial', serial, [0, 999999])} ${check('u1', u1, [1, 2])} ${check('u2', u2, [0, 1])} ` +
+    `${check('sens', sens, [1, 65535])} ${check('zero', zero, [0, 4095])} ${check('gain', gainPpm, [500000, 2000000])} ` +
+    `${check('die', dieUm, [0, 5000])}`,
   stream: (on) => `STREAM ${on ? 1 : 0}`,
   press: (speedUmS, fstopGf = 150, count = 1) =>
     `PRESS ${check('속도', speedUmS, LIMITS.speedUmS)} ${check('F_stop', fstopGf, LIMITS.fstopGf)} ${check('횟수', count, LIMITS.count)}`,
