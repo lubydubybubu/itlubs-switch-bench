@@ -40,3 +40,22 @@ jobs:
       - name: geometry checks (in step with sim/results.json, KS-20 card 1.2 mm at -5.0 mm with U1 top / U2 bottom and peg holes, insertable from below, pusher on axis, keep-out distances incl. main board, every printed part has a print entry and fits the H2D bed, all-pair overlaps in 29 poses)
         working-directory: cad
         run: ../.venv/bin/python rig.py --check
+  firmware:
+    # firmware/: host tests (ASan/UBSan) and the STM32G474 build (PlatformIO in ~/.local/bin on the runner)
+    runs-on: [self-hosted, infra]
+    steps:
+      - uses: actions/checkout@v4
+      - name: host tests (Z profile and encoder loop, safety rules, line protocol, bench state machine on a simulated stage, TMC2209 datagrams)
+        run: make -C firmware/test
+      - name: STM32G474 build (-Werror)
+        working-directory: firmware
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          pio run
+  web:
+    # web/: protocol against the firmware formats, press analysis (knees, counts, nominal mT), wobble, virtual board end to end, static page rules (CSP, no inline scripts, no external URLs, no .mjs)
+    runs-on: [self-hosted, infra]
+    steps:
+      - uses: actions/checkout@v4
+      - name: node tests
+        run: node --test web/test/

@@ -1,0 +1,559 @@
+#include "app.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#define ACC_NMPS2        20000000   /* 20 mm/s^2 */
+#define HOME_FAST_NMPS   2000000
+#define HOME_SLOW_NMPS   100000
+#define HOME_BACKOFF_NM  500000
+#define HOME_CLEAR_NM    300000
+#define ZERO_LIFT_UP_NM  5000000    /* lift before taring: clears any switch (travel 3.5 mm + bottom) */
+#define ZERO_SETTLE_MS   100
+#define ZERO_TARE_WIN_MGF 20000     /* a re-tare may move the zero by this much at most */
+#define ZERO_NMPS        200000
+#define ZERO_CONTACT_MGF 3000
+#define ZERO_LIFT_NM     500000
+#define PRESS_DEPTH_NM   5000000    /* below the stub: KS-20 travel is 3.5 mm */
+#define PRESS_VMAX_UMS   1000
+#define PRESS_FSTOP_GF   150
+#define PRESS_FSTOP_MAX_GF 240
+#define RAISE_NMPS       2000000
+#define RETREAT_NM       1000000
+#define LC_NGF_DEFAULT   466000     /* nominal: 500 g at 1 mV/V, ratiometric (REFP0 = excitation), gain 128 -> 1.07 M codes; LCAL sets the calibrated value */
+
+static void outf(app_t *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void outf(app_t *a, const char *fmt, ...)
+{
+    char b[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    if (a->out(a->out_ctx, b) < 0) a->drops++;
+}
+
+const char *state_name(state_t s)
+{
+    static const char *const n[] = {"IDLE", "HOMING", "ZEROING", "PRESSING", "MOVING", "FAULT"};
+    return (unsigned)s <= ST_FAULT ? n[s] : "?";
+}
+
+static int32_t z_now(const app_t *a) { return a->homed ? a->last.enc_nm - a->home_enc_nm : a->last.enc_nm; }
+static int32_t to_enc(const app_t *a, int32_t z) { return a->homed ? z + a->home_enc_nm : z; }
+static bool contact_state(const app_t *a) { return a->st == ST_ZEROING || a->st == ST_PRESSING; }
+
+/* ---------------------------------------------------------------- arming
+ * The driver is enabled and steps are emitted only between arm() and disarm(). arm() re-bases the
+ * profile, the issued steps and the closed-loop trim on the encoder, so nothing accumulated while
+ * disarmed (drift, a hand-moved carriage) turns into correction steps. */
+static void arm(app_t *a)
+{
+    zaxis_sync(&a->z, a->last.enc_nm);
+    a->z.enabled = true;
+    a->armed = true;
+}
+
+static void disarm(app_t *a)
+{
+    zaxis_halt(&a->z);
+    zaxis_sync(&a->z, a->last.enc_nm);
+    a->z.enabled = false;
+    a->armed = false;
+    a->retreat = false;
+}
+
+static void finish(app_t *a)
+{
+    disarm(a);
+    a->st = ST_IDLE;
+    a->phase = 0;
+}
+
+/* Move in the bench frame with a time limit of 1.5 x the nominal duration + 2 s. */
+static void move_to(app_t *a, int32_t z_target, int32_t v_nmps)
+{
+    int32_t d = z_target - z_now(a);
+    if (d < 0) d = -d;
+    a->move_t0_ms = a->now_ms;
+    a->move_limit_ms = (uint32_t)((int64_t)d * 1500 / v_nmps) + 2000;
+    zaxis_move(&a->z, to_enc(a, z_target), v_nmps);
+}
+
+bool app_driver_on(const app_t *a) { return a->armed; }
+
+void app_init(app_t *a, const sensors_t *s, int (*out)(void *, const char *), void *ctx)
+{
+    memset(a, 0, sizeof *a);
+    a->out = out;
+    a->out_ctx = ctx;
+    a->last = *s;
+    safety_defaults(&a->cfg);
+    zaxis_init(&a->z, s->enc_nm, ACC_NMPS2);   /* disabled: no steps, driver off */
+    a->start_enc_nm = s->enc_nm;
+    a->lc_ngf_per_code = LC_NGF_DEFAULT;
+    a->st = ST_IDLE;
+}
+
+static bool lc_healthy(const app_t *a)
+{
+    const sensors_t *s = &a->last;
+    return s->lc_present && !s->lc_err && s->lc_age_us <= a->cfg.drdy_timeout_us && s->lc_raw < 0x7FFFFF &&
+           s->lc_raw > -0x800000;
+}
+
+static void press_end(app_t *a, const char *err)
+{
+    unsigned long lost = (unsigned long)(a->drops - a->press_drops0);
+    unsigned long missed = (unsigned long)(a->last.lc_missed - a->press_missed0);
+    if (err) outf(a, "ERR PRESS %s n=%ld lost=%lu missed=%lu", err, (long)a->press_done, lost, missed);
+    else outf(a, "DONE PRESS n=%ld lost=%lu missed=%lu", (long)a->press_done, lost, missed);
+}
+
+/* Every fault goes through here: it is latched (only CLEAR removes it), and it invalidates the
+ * touch-off.  An encoder fault also drops the homed frame. */
+static void latch(app_t *a, fault_t f)
+{
+    a->latched |= 1u << f;
+    if (a->fault == FAULT_NONE) a->fault = f;
+    a->zero_valid = false;
+    if (f == FAULT_ENCODER) {
+        a->homed = false;
+        a->stub_known = false;
+    }
+}
+
+static void enter_fault(app_t *a, fault_t f)
+{
+    bool contact = contact_state(a);
+    latch(a, f);
+    a->st = ST_FAULT;
+    a->press_left = 0;
+    a->hold_left_ms = 0;
+    disarm(a);
+    outf(a, "FAULT %s z=%ld f=%ld", fault_name(f), (long)z_now(a), (long)a->force_mgf);
+    if ((f == FAULT_LOADCELL || f == FAULT_OVERLOAD) && contact) {
+        /* the tip may be on the switch with the force unknown or too high: back off 1 mm
+         * (DESIGN 3.6), with every other interlock still active (fault_tick) */
+        arm(a);
+        a->retreat = true;
+        a->move_t0_ms = a->now_ms;
+        a->move_limit_ms = 3000;
+        zaxis_move(&a->z, a->last.enc_nm + RETREAT_NM, 1000000);
+    }
+}
+
+static safety_in_t safety_input(const app_t *a)
+{
+    const sensors_t *s = &a->last;
+    safety_in_t in = {0};
+    in.estop_open = s->estop_open;
+    in.lim_up = s->lim_up;
+    in.lim_dn = s->lim_dn;
+    in.homing = a->st == ST_HOMING;
+    in.moving = a->armed;
+    in.homed = a->homed;
+    in.z_nm = z_now(a);
+    in.z_start_nm = a->start_enc_nm;
+    in.v_nmps = zaxis_v_nmps(&a->z);
+    in.stub_known = a->stub_known && a->homed;
+    in.stub_z_nm = a->stub_z_nm;
+    /* staleness / rail rules apply while the tip may touch the switch; the overload limit applies
+     * at all times (armed or not) once an unloaded reference exists and the data are fresh */
+    in.lc_present = s->lc_present && ((a->armed && contact_state(a)) || (lc_healthy(a) && a->lc_tare0_set));
+    in.force_mgf = a->lc_tare0_set && a->force0_mgf > a->force_mgf ? a->force0_mgf : a->force_mgf;
+    in.lc_age_us = s->lc_age_us;
+    in.lc_rail = s->lc_err || s->lc_raw >= 0x7FFFFF || s->lc_raw <= -0x800000;
+    in.enc_warn = s->enc_warn;
+    if (s->ssi_valid && a->ssi_ref_valid)
+        in.enc_mismatch_nm = enc_mismatch(s->enc_nm - a->ssi_ref_ab + a->ssi_ref_ssi, s->ssi_nm);
+    in.following_ok = !a->armed || (a->z.follow_nm <= ZAXIS_FOLLOW_MAX_NM && a->z.follow_nm >= -ZAXIS_FOLLOW_MAX_NM);
+    in.move_age_ms = a->now_ms - a->move_t0_ms;
+    in.move_limit_ms = a->move_limit_ms;
+    in.hb_age_ms = a->now_ms - a->hb_ms;
+    return in;
+}
+
+/* The condition behind a latched fault, evaluated now and independent of arming. Faults that
+ * only exist during motion (following, timeout, heartbeat, speed) have none. */
+static bool still_present(const app_t *a, fault_t f)
+{
+    const sensors_t *s = &a->last;
+    switch (f) {
+    case FAULT_ESTOP: return s->estop_open;
+    case FAULT_LIMIT_UP: return s->lim_up;
+    case FAULT_LIMIT_DN: return s->lim_dn;
+    case FAULT_LOADCELL: return !lc_healthy(a);
+    case FAULT_OVERLOAD: {
+        if (!lc_healthy(a)) return true;            /* cannot show it is unloaded */
+        int32_t fm = a->force_mgf;
+        if (a->lc_tare0_set && a->force0_mgf > fm) fm = a->force0_mgf;
+        return fm > a->cfg.overload_mgf;
+    }
+    case FAULT_ENCODER:
+        return s->enc_warn ||
+               (s->ssi_valid && a->ssi_ref_valid &&
+                enc_mismatch(s->enc_nm - a->ssi_ref_ab + a->ssi_ref_ssi, s->ssi_nm) > a->cfg.enc_mismatch_nm);
+    default: return false;
+    }
+}
+
+/* The one authorization predicate for every command that moves (or needs the bench idle):
+ * idle, nothing latched, nothing armed, plus what the command needs. */
+enum { NEED_HOMED = 1, NEED_ZERO = 2, NEED_LC = 4 };
+static bool authorize(app_t *a, const cmd_t *c, unsigned need)
+{
+    if (a->latched || a->st == ST_FAULT) { outf(a, "ERR %s fault=%s", c->name, fault_name(a->fault)); return false; }
+    if (a->st != ST_IDLE || a->armed) { outf(a, "ERR %s busy st=%s", c->name, state_name(a->st)); return false; }
+    if ((need & NEED_HOMED) && !a->homed) { outf(a, "ERR %s not_homed", c->name); return false; }
+    if ((need & NEED_ZERO) && !(a->zero_valid && a->homed)) { outf(a, "ERR %s not_zeroed", c->name); return false; }
+    if ((need & NEED_LC) && !lc_healthy(a)) { outf(a, "ERR %s loadcell", c->name); return false; }
+    return true;
+}
+
+void app_line(app_t *a, const char *line)
+{
+    cmd_t c = proto_parse(line);
+    a->hb_ms = a->now_ms;               /* any line keeps the host alive */
+    switch (c.id) {
+    case CMD_NONE:
+    case CMD_HB:
+        return;
+    case CMD_BAD:
+        outf(a, "ERR %s bad_args", c.name[0] ? c.name : "?");
+        return;
+    case CMD_HELLO:
+        outf(a, "HELLO switch-bench fw=%s proto=%d", FW_VERSION, PROTO_VERSION);
+        return;
+    case CMD_STATUS:
+        outf(a, "STATUS st=%s z=%ld homed=%d fault=%s f=%ld hall=%u stub=%ld u2=%d lc=%d armed=%d lost=%lu missed=%lu "
+                "zero=%d latched=%lx",
+             state_name(a->st), (long)z_now(a), a->homed, fault_name(a->fault), (long)a->force_mgf, a->last.hall,
+             a->zero_valid ? (long)a->stub_z_nm : 0L, a->last.u2_present, a->last.lc_present, a->armed,
+             (unsigned long)a->drops, (unsigned long)a->last.lc_missed, a->zero_valid, (unsigned long)a->latched);
+        return;
+    case CMD_CARD:
+        if (a->card.valid) outf(a, "CARD sn=%s u1=%s u2=%d", a->card.sn, a->card.u1, a->card.u2);
+        else outf(a, "CARD none");
+        return;
+    case CMD_STREAM:
+        a->stream = c.arg[0] != 0;
+        outf(a, "OK STREAM %d", a->stream);
+        return;
+    case CMD_LCAL:
+        if (c.arg[0] < 1 || c.arg[0] > 10000000) { outf(a, "ERR LCAL range"); return; }
+        a->lc_ngf_per_code = c.arg[0];
+        outf(a, "OK LCAL %ld", (long)c.arg[0]);
+        return;
+    case CMD_STOP:
+        a->hold_left_ms = 0;
+        if (a->st == ST_PRESSING) {
+            a->press_left = 0;
+            press_end(a, "stopped");
+        }
+        a->press_left = 0;
+        if (a->st == ST_FAULT) {
+            /* STOP stops motion (a retreat ends here); it never clears a fault: that is CLEAR */
+            disarm(a);
+            outf(a, "OK STOP fault=%s", fault_name(a->fault));
+            return;
+        } else if (a->st == ST_ZEROING) {
+            finish(a);                  /* zero_valid was cleared when this ZERO started */
+        } else if (a->z.moving) {
+            zaxis_stop(&a->z);          /* controlled deceleration; disarmed when stopped */
+            a->st = ST_MOVING;
+        } else {
+            finish(a);
+        }
+        outf(a, "OK STOP");
+        return;
+    case CMD_CLEAR: {
+        if (a->st != ST_FAULT) { outf(a, "OK CLEAR"); return; }
+        if (a->armed) { outf(a, "ERR CLEAR retreat"); return; }   /* STOP first, or let it finish */
+        /* every latched condition must be gone; so must any standing e-stop, limit, encoder or
+         * (with a healthy cell) overload condition that appeared meanwhile */
+        for (int f = 1; f < FAULT_COUNT; f++) {
+            bool held = (a->latched & (1u << f)) != 0;
+            bool check = held || (f != FAULT_LOADCELL && (f != FAULT_OVERLOAD || lc_healthy(a)));
+            if (check && still_present(a, (fault_t)f)) {
+                outf(a, "ERR CLEAR %s", fault_name((fault_t)f));
+                return;
+            }
+        }
+        if (a->latched & ((1u << FAULT_UNHOMED) | (1u << FAULT_SOFTLIMIT))) {
+            /* position rules: the operator acknowledged; re-base the unhomed window here and
+             * require a new HOME for the homed frame */
+            a->homed = false;
+            a->stub_known = false;
+            a->start_enc_nm = a->last.enc_nm;
+        }
+        a->latched = 0;
+        a->fault = FAULT_NONE;
+        a->st = ST_IDLE;
+        outf(a, "OK CLEAR");
+        return;
+    }
+    case CMD_HOME:
+        if (!authorize(a, &c, 0)) return;
+        a->homed = false;
+        a->zero_valid = false;
+        a->stub_known = false;
+        a->st = ST_HOMING;
+        a->phase = 0;
+        a->start_enc_nm = a->last.enc_nm;
+        arm(a);
+        a->move_t0_ms = a->now_ms;
+        a->move_limit_ms = 30000;
+        zaxis_move(&a->z, a->last.enc_nm + 30000000, HOME_FAST_NMPS);
+        outf(a, "OK HOME");
+        return;
+    case CMD_ZERO: {
+        if (!authorize(a, &c, 0)) return;
+        a->zero_valid = false;          /* any accepted ZERO attempt invalidates the old touch-off */
+        if (!authorize(a, &c, NEED_HOMED | NEED_LC)) return;
+        a->st = ST_ZEROING;
+        a->phase = 0;
+        arm(a);
+        /* lift clear of any switch first: the tare must be taken unloaded */
+        int32_t up = z_now(a) + ZERO_LIFT_UP_NM;
+        if (up > -HOME_CLEAR_NM) up = -HOME_CLEAR_NM;
+        if (up < z_now(a)) up = z_now(a);
+        move_to(a, up, 1000000);
+        outf(a, "OK ZERO");
+        return;
+    }
+    case CMD_PRESS: {
+        if (!authorize(a, &c, NEED_HOMED | NEED_ZERO | NEED_LC)) return;
+        /* limits in wire units before any scaling (no overflow) */
+        int32_t v_um = c.arg[0];
+        int32_t fs_gf = c.nargs > 1 ? c.arg[1] : PRESS_FSTOP_GF;
+        int32_t n = c.nargs > 2 ? c.arg[2] : 1;
+        if (v_um < 1 || v_um > PRESS_VMAX_UMS) { outf(a, "ERR PRESS speed"); return; }
+        if (fs_gf < 10 || fs_gf > PRESS_FSTOP_MAX_GF) { outf(a, "ERR PRESS fstop"); return; }
+        if (n < 1 || n > 100) { outf(a, "ERR PRESS count"); return; }
+        if (z_now(a) < a->stub_z_nm + 300000) { outf(a, "ERR PRESS start_too_low"); return; }
+        a->press_v = v_um * 1000;
+        a->press_fstop_mgf = fs_gf * 1000;
+        a->press_left = a->press_n = n;
+        a->press_done = 0;
+        a->press_failed = false;
+        a->press_top_nm = z_now(a);
+        a->st = ST_PRESSING;
+        a->phase = 0;
+        arm(a);
+        outf(a, "OK PRESS v=%ld fstop=%ld n=%ld", (long)a->press_v, (long)a->press_fstop_mgf, (long)n);
+        a->press_drops0 = a->drops;
+        a->press_missed0 = a->last.lc_missed;
+        move_to(a, a->stub_z_nm - PRESS_DEPTH_NM, a->press_v);
+        return;
+    }
+    case CMD_RAISE: {
+        if (!authorize(a, &c, 0)) return;
+        if (c.arg[0] <= 0 || c.arg[0] > 20000) { outf(a, "ERR RAISE range"); return; }
+        int32_t t = z_now(a) + c.arg[0] * 1000;
+        if (a->homed && t > 0) t = 0;   /* not into the upper limit */
+        a->st = ST_MOVING;
+        arm(a);
+        /* the stub zone allows 1 mm/s; start slow when inside it (or close) */
+        move_to(a, t, a->stub_known && z_now(a) < a->stub_z_nm + 600000 ? 900000 : RAISE_NMPS);
+        outf(a, "OK RAISE");
+        return;
+    }
+    case CMD_HOLD:
+        if (!authorize(a, &c, 0)) return;
+        if (!a->last.u2_present) { outf(a, "ERR HOLD no_u2"); return; }
+        if (c.arg[0] < 50 || c.arg[0] > 5000) { outf(a, "ERR HOLD range"); return; }
+        a->hold_left_ms = (uint32_t)c.arg[0];
+        a->hold_sum[0] = a->hold_sum[1] = a->hold_sum[2] = 0;
+        a->hold_n = 0;
+        outf(a, "OK HOLD");
+        return;
+    }
+}
+
+static void step_states(app_t *a)
+{
+    const sensors_t *s = &a->last;
+    switch (a->st) {
+    case ST_HOMING:
+        if (a->phase == 0 || a->phase == 2) {
+            if (s->lim_up) {
+                zaxis_halt(&a->z);
+                zaxis_sync(&a->z, s->enc_nm);
+                if (a->phase == 0) {
+                    a->phase = 1;
+                    a->move_t0_ms = a->now_ms;
+                    a->move_limit_ms = 3000;
+                    zaxis_move(&a->z, s->enc_nm - HOME_BACKOFF_NM, 1000000);
+                } else {
+                    a->home_enc_nm = s->enc_nm;
+                    a->homed = true;
+                    a->phase = 3;
+                    move_to(a, -HOME_CLEAR_NM, 1000000);
+                }
+            } else if (!a->z.moving) {
+                enter_fault(a, FAULT_TIMEOUT);    /* travelled without reaching the switch */
+            }
+        } else if (!a->z.moving) {
+            if (a->phase == 1) {
+                if (s->lim_up) { enter_fault(a, FAULT_LIMIT_UP); return; }   /* switch stuck */
+                a->phase = 2;
+                a->move_t0_ms = a->now_ms;
+                a->move_limit_ms = 15000;
+                zaxis_move(&a->z, s->enc_nm + 2 * HOME_BACKOFF_NM, HOME_SLOW_NMPS);
+            } else {
+                finish(a);
+                outf(a, "DONE HOME");
+            }
+        }
+        break;
+    case ST_ZEROING:
+        if (a->phase == 0) {                       /* lifting clear */
+            if (!a->z.moving) {
+                a->phase = 1;
+                a->settle_ms = 0;
+                a->move_t0_ms = a->now_ms;
+                a->move_limit_ms = ZERO_SETTLE_MS + 2000;
+            }
+        } else if (a->phase == 1) {                /* settle, then tare unloaded */
+            if (++a->settle_ms < ZERO_SETTLE_MS) break;
+            if (a->lc_tare0_set) {
+                int64_t shift = ((int64_t)s->lc_raw - a->lc_tare0) * a->lc_ngf_per_code / 1000000;
+                if (shift > ZERO_TARE_WIN_MGF || shift < -ZERO_TARE_WIN_MGF) {
+                    finish(a);
+                    outf(a, "ERR ZERO tare_shift f=%ld", (long)shift);
+                    break;
+                }
+            } else {
+                a->lc_tare0 = s->lc_raw;
+                a->lc_tare0_set = true;
+            }
+            a->lc_tare = s->lc_raw;
+            a->force_mgf = 0;
+            a->phase = 2;
+            int32_t lo = z_now(a) - 20000000;
+            if (lo < a->cfg.z_min_nm + 100000) lo = a->cfg.z_min_nm + 100000;
+            move_to(a, lo, ZERO_NMPS);
+        } else if (a->phase == 2) {                /* searching for contact */
+            if (a->force_mgf > ZERO_CONTACT_MGF) {
+                zaxis_halt(&a->z);
+                zaxis_sync(&a->z, s->enc_nm);
+                a->stub_z_nm = z_now(a);
+                a->phase = 3;
+                move_to(a, a->stub_z_nm + ZERO_LIFT_NM, 500000);
+            } else if (!a->z.moving) {
+                finish(a);
+                outf(a, "ERR ZERO no_contact");
+            }
+        } else if (!a->z.moving) {
+            a->stub_known = true;
+            a->zero_valid = true;       /* the only place it is set */
+            finish(a);
+            outf(a, "DONE ZERO stub=%ld", (long)a->stub_z_nm);
+        }
+        break;
+    case ST_PRESSING:
+        if (a->phase == 0) {
+            if (a->force_mgf >= a->press_fstop_mgf) {
+                /* stop now: at <= 1 mm/s that is < 1 um of travel per ms, well inside the
+                 * stepper's start/stop speed; decelerating would push on into the bottom */
+                zaxis_halt(&a->z);
+                zaxis_sync(&a->z, s->enc_nm);
+                a->phase = 1;
+            } else if (!a->z.moving) {
+                a->press_failed = true;            /* reported once, at the end */
+                a->press_left = 0;
+                a->phase = 2;
+                move_to(a, a->press_top_nm, a->press_v);
+            }
+        } else if (a->phase == 1) {
+            if (!a->z.moving) {
+                a->phase = 2;
+                move_to(a, a->press_top_nm, a->press_v);
+            }
+        } else if (!a->z.moving) {
+            if (!a->press_failed) a->press_done++;
+            if (a->press_left > 0 && --a->press_left > 0) {
+                a->phase = 0;
+                move_to(a, a->stub_z_nm - PRESS_DEPTH_NM, a->press_v);
+            } else {
+                bool failed = a->press_failed;
+                finish(a);
+                press_end(a, failed ? "no_fstop" : NULL);
+            }
+        }
+        break;
+    case ST_MOVING:
+        if (!a->z.moving) finish(a);
+        break;
+    default:
+        break;
+    }
+}
+
+/* FAULT: only a load-cell / overload retreat moves, with every interlock but the load cell still enforced */
+static void fault_tick(app_t *a)
+{
+    if (!a->retreat) return;
+    bool follow = zaxis_encoder(&a->z, a->last.enc_nm);
+    safety_in_t in = safety_input(a);
+    in.lc_present = false;
+    in.following_ok = follow;
+    in.homing = false;
+    fault_t f = safety_check(&a->cfg, &in);
+    if (f != FAULT_NONE) {
+        disarm(a);
+        latch(a, f);
+        outf(a, "RETREAT_ABORT %s z=%ld", fault_name(f), (long)z_now(a));
+    } else if (!a->z.moving) {
+        disarm(a);
+        outf(a, "RETREAT_DONE z=%ld", (long)z_now(a));
+    }
+}
+
+void app_tick_1ms(app_t *a, const sensors_t *s)
+{
+    a->now_ms++;
+    a->last = *s;
+    if (s->lc_present && !s->lc_err) {
+        a->force_mgf = (int32_t)(((int64_t)s->lc_raw - a->lc_tare) * a->lc_ngf_per_code / 1000000);
+        a->force0_mgf = (int32_t)(((int64_t)s->lc_raw - a->lc_tare0) * a->lc_ngf_per_code / 1000000);
+    }
+    if (!lc_healthy(a)) a->zero_valid = false;   /* DRDY silence, SPI error or rail, even idle */
+    if (s->ssi_valid && !a->ssi_ref_valid) {
+        a->ssi_ref_valid = true;
+        a->ssi_ref_ab = s->enc_nm;
+        a->ssi_ref_ssi = s->ssi_nm;
+    }
+
+    if (a->st == ST_FAULT) {
+        fault_tick(a);
+    } else {
+        if (a->armed) zaxis_encoder(&a->z, s->enc_nm);   /* no trim accumulates while disarmed */
+        safety_in_t in = safety_input(a);
+        fault_t f = safety_check(&a->cfg, &in);
+        if (f != FAULT_NONE) enter_fault(a, f);
+        else step_states(a);
+    }
+
+    if (a->hold_left_ms) {
+        if (s->u2_new) {
+            a->hold_sum[0] += s->bx_nt;
+            a->hold_sum[1] += s->by_nt;
+            a->hold_sum[2] += s->bz_nt;
+            a->hold_n++;
+        }
+        if (--a->hold_left_ms == 0) {
+            int64_t n = a->hold_n ? a->hold_n : 1;
+            outf(a, "HOLD n=%lu bx=%ld by=%ld bz=%ld", (unsigned long)a->hold_n, (long)(a->hold_sum[0] / n),
+                 (long)(a->hold_sum[1] / n), (long)(a->hold_sum[2] / n));
+        }
+    }
+
+    if (a->stream || a->st == ST_PRESSING || a->st == ST_ZEROING) {
+        outf(a, "S %lu %ld %u", (unsigned long)s->t_us, (long)z_now(a), s->hall);
+        if (s->lc_new) outf(a, "F %lu %ld %ld", (unsigned long)s->lc_t_us, (long)s->lc_raw, (long)a->force_mgf);
+        if (s->u2_new) outf(a, "M %lu %ld %ld %ld", (unsigned long)s->u2_t_us, (long)s->bx_nt, (long)s->by_nt,
+                            (long)s->bz_nt);
+    }
+}

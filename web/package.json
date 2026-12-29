@@ -1,0 +1,9 @@
+{
+  "name": "switch-bench-web",
+  "private": true,
+  "type": "module",
+  "description": "Switch bench page (Web Serial). The page itself needs no build; this file is for the node tests.",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

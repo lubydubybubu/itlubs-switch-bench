@@ -8,6 +8,8 @@
 DESIGN.md              설계 (원리, 부품, 정확도 예산, 비용)
 sim/                   자석 시뮬레이션 (magpylib), sim/README.md
 cad/                   3D 모델 (CadQuery), STL/STEP, 렌더
+firmware/              메인 보드 펌웨어 뼈대 (PlatformIO, STM32G474), firmware/README.md
+web/                   측정 페이지 뼈대 (Web Serial, 가상 장치), index.html을 브라우저로 엶
 tech-debt-tracker.md   알려진 한계와 후속 작업
 ```
 
@@ -17,6 +19,11 @@ tech-debt-tracker.md   알려진 한계와 후속 작업
 python3 -m venv .venv && .venv/bin/pip install magpylib numpy cadquery==2.8.0
 (cd sim && ../.venv/bin/python magnet_sim.py --check)
 (cd cad && ../.venv/bin/python rig.py --check)
+make -C firmware/test                 # 펌웨어 호스트 시험
+(cd firmware && pio run)              # STM32G474 빌드
+node --test web/test/                 # 페이지 시험 (node 18 이상)
 ```
+
+페이지는 빌드가 없습니다. `web/`을 로컬 서버로 열면 됩니다(예: `python3 -m http.server -d web`, Web Serial은 Chrome/Edge 데스크톱). 보드 없이도 '가상 장치'로 흐름을 볼 수 있습니다.
 
 CI(`.github/workflows/ci.yml`)는 오너의 self-hosted 러너에서 돌고, 비밀값 검사(`secrets.yml`, gitleaks)는 모든 푸시에서 돕니다.

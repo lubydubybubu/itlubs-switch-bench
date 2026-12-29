@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>스위치 벤치</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><strong>스위치 벤치</strong> <span>자석축 스위치 측정 (뼈대)</span></div>
+    <div class="status" role="status" aria-live="polite">
+      <span class="pill" id="connPill" data-kind="off">연결 안 됨</span>
+      <span class="chip" id="chipState">상태 —</span>
+      <span class="chip" id="chipZ">z —</span>
+      <span class="chip" id="chipCard">카드 —</span>
+    </div>
+    <div class="actions">
+      <button type="button" id="btnSerial">보드 연결 (Web Serial)</button>
+      <button type="button" id="btnMock">가상 장치</button>
+      <button type="button" id="btnClose" disabled>연결 끊기</button>
+      <button type="button" id="btnStop" class="danger" disabled>정지</button>
+      <button type="button" id="btnClear" disabled title="고장 해제: 원인이 없어졌는지 보드가 다시 확인합니다">고장 해제</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="prepCard">
+      <h2>1. 준비</h2>
+      <p class="hint">원점(위 리밋)을 잡고, 스위치와 스텁을 끼운 뒤 접촉 영점을 잡습니다. 움직이는 동안 페이지가 0.25초마다 하트비트를 보내고, 1초 넘게 끊기면 보드가 멈춥니다.</p>
+      <div class="row">
+        <button type="button" id="btnHome" disabled>원점 잡기 (HOME)</button>
+        <button type="button" id="btnZero" disabled>접촉 영점 (ZERO)</button>
+        <label>올림 <input type="number" id="raiseMm" value="10" min="0.1" max="20" step="0.1"> mm</label>
+        <button type="button" id="btnRaise" disabled>올림 (RAISE)</button>
+      </div>
+    </section>
+
+    <section class="card" id="pressCard">
+      <h2>2. 스위치 한 개</h2>
+      <div class="row">
+        <label>시료 <input type="text" id="sampleName" value="KS-20 #1" maxlength="40"></label>
+        <label>속도 <input type="number" id="speed" value="500" min="1" max="1000" step="1"> µm/s</label>
+        <label>F_stop <input type="number" id="fstop" value="150" min="10" max="240" step="1"> gf</label>
+        <label>횟수 <input type="number" id="count" value="5" min="1" max="100" step="1"></label>
+        <button type="button" id="btnPress" disabled>누름 시작</button>
+        <button type="button" id="btnAddBatch" disabled>배치에 넣기</button>
+      </div>
+      <p class="hint">mT 값은 MT9102ET 공칭 감도(16 mV/mT)로 계산한 <b>공칭</b> 값입니다(DESIGN 3.3). 카운트와 mV는 키보드가 읽는 값 그대로입니다.</p>
+      <table class="results" id="pressTable">
+        <thead><tr><th>항목</th><th>평균</th><th>σ</th><th>범위</th><th>단위</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="charts">
+        <figure><canvas id="chartB" aria-label="U1 카운트–이동"></canvas><figcaption>U1 카운트–이동</figcaption></figure>
+        <figure><canvas id="chartF" aria-label="힘–이동"></canvas><figcaption>힘–이동</figcaption></figure>
+        <figure><canvas id="chartD" aria-label="0.1 mm당 변화–이동"></canvas><figcaption>0.1 mm당 카운트 변화–이동</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="card" id="wobbleCard">
+      <h2>3. 자기 흔들림 (U2 Bx/By)</h2>
+      <p class="hint">Z를 올린 뒤 인덱스 자리에 스프링을 꽂고 뺄 때마다 버튼을 누릅니다: 무하중 → 하중 → 무하중(각 0.2 s 평균). 흔들림 = 하중 − 두 무하중 평균. 자석 등가 µm는 공칭 S_x(−0.827 µT/µm)로 계산하며 옆밀림과 기울기가 섞인 값입니다.</p>
+      <div class="row">
+        <label>자리 <select id="wobbleAngle"></select></label>
+        <button type="button" id="btnWobble" disabled>무하중 재기</button>
+        <span id="wobbleStep" class="hint"></span>
+      </div>
+      <table class="results" id="wobbleTable">
+        <thead><tr><th>자리</th><th>ΔBx µT</th><th>ΔBy µT</th><th>자석 등가 µm</th><th>영점 변화 µT</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="card" id="batchCard">
+      <h2>4. 배치</h2>
+      <table class="results" id="batchTable">
+        <thead><tr><th>시료</th><th>스트로크 mm</th><th>예압 gf</th><th>바닥 힘 gf</th><th>쉼 카운트</th><th>바닥 카운트</th><th>바닥 mT(공칭)</th></tr></thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+    </section>
+
+    <section class="card" id="logCard">
+      <h2>기록</h2>
+      <pre id="log" aria-live="polite"></pre>
+    </section>
+  </main>
+</body>
+</html>

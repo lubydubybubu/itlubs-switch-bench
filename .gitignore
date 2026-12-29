@@ -17,3 +17,6 @@ drc-*.rpt
 # PlatformIO / node
 .pio/
 node_modules/
+# firmware host test binaries
+firmware/test/test_*
+!firmware/test/test_*.c
