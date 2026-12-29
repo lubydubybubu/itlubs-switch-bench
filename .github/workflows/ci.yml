@@ -25,7 +25,7 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q magpylib numpy
-      - name: magnet model (on-axis analytic vs magpylib, sanity bounds, joint tilt inversion recovers synthetic truth, 1D clipping, TMAG timing)
+      - name: KS-20 magnet model (on-axis analytic vs magpylib, fit reproduces the KS-20 spec, MT9102ET no saturation at the spec corners, TMAG5273 A1 range headroom and timing, height tolerance, wobble signal)
         working-directory: sim
         run: ../.venv/bin/python magnet_sim.py --check
   cad:
@@ -37,6 +37,6 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q cadquery==2.8.0
-      - name: geometry checks (card at -5.0 mm and insertable from below, 2.0 mm magnet gap, pusher on axis, keep-out distances, all-pair overlaps in 31 poses incl. press/bottom/wobble/transitions, camera line of sight)
+      - name: geometry checks (in step with sim/results.json, KS-20 card 1.2 mm at -5.0 mm with U1 top / U2 bottom and peg holes, insertable from below, pusher on axis, keep-out distances incl. main board, every printed part has a print entry and fits the H2D bed, all-pair overlaps in 29 poses)
         working-directory: cad
         run: ../.venv/bin/python rig.py --check
