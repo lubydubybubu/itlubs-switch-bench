@@ -23,6 +23,11 @@ int main(void)
     t = ok; t.lim_up = true; t.homing = true; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);
     TRY(force_mgf, 250001, FAULT_OVERLOAD);
     TRY(force_mgf, 250000, FAULT_NONE);
+    /* a FORCE run's own cap (F_limit + 20 gf) */
+    t = ok; t.force_cap_mgf = 120000; t.force_mgf = 120001; CHECK_EQ(safety_check(&c, &t), FAULT_OVERLOAD);
+    t.force_mgf = 120000; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);
+    t.force_cap_mgf = 0; t.force_mgf = 200000; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);
+    t.force_cap_mgf = 300000; t.force_mgf = 250001; CHECK_EQ(safety_check(&c, &t), FAULT_OVERLOAD);   /* never above 250 gf */
     TRY(lc_age_us, 5001, FAULT_LOADCELL);
     TRY(lc_rail, true, FAULT_LOADCELL);
     t = ok; t.lc_present = false; t.lc_age_us = 999999; CHECK_EQ(safety_check(&c, &t), FAULT_NONE);

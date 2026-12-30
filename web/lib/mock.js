@@ -6,15 +6,33 @@ const LIM_UP = 15_000_000;      // nm, encoder frame
 const STUB = -2_500_000;        // first contact
 const TRAVEL = 3_500_000;
 
-export function switchForceMgf(pos, s = {}) {
+/**
+ * Switch force at carriage position pos (encoder frame, nm), mgf.
+ *   preloadMgf, slopeMgfPerMm, travelNm, stubNm   spring: preload at contact, rising to the bottom
+ *   rampNm        the contact rise (tip, load cell and stem compliance): 0 -> preload over this travel
+ *                 (0 here: a step; the virtual board uses 40 µm)
+ *   bump          tactile: { atMm, mgf, widthMm } a smooth bump added to the press
+ *   frictionMgf   release (dir -1) is lower by this in the spring part (hysteresis)
+ * The bottom is a hard wall, 10 mgf/nm, the same for press and release.
+ */
+export function switchForceMgf(pos, s = {}, dir = 1) {
   const preload = s.preloadMgf ?? 30000;
   const slope = s.slopeMgfPerMm ?? 15000;
   const travel = s.travelNm ?? TRAVEL;
   const stub = s.stubNm ?? STUB;
+  const ramp = s.rampNm ?? 0;
   if (pos >= stub) return 0;
   const x = stub - pos;
-  if (x <= travel) return preload + (slope * x) / 1e6;
-  return preload + (slope * travel) / 1e6 + (x - travel) * 10;   // 10 mgf/nm: hard bottom
+  const xs = Math.min(x, travel);
+  let f = preload + (slope * xs) / 1e6;
+  if (s.bump) {
+    const u = (xs / 1e6 - s.bump.atMm) / s.bump.widthMm;
+    f += s.bump.mgf * Math.exp(-u * u) * (dir < 0 ? 0.3 : 1);
+  }
+  if (dir < 0) f -= s.frictionMgf ?? 4000;
+  if (x < ramp) f = Math.min(f, (preload * x) / ramp);
+  if (x > travel) f += (x - travel) * 10;   // 10 mgf/nm: hard bottom
+  return Math.max(f, 0);
 }
 
 /** U1 code: dipole-like rise over the travel, rest 1810 and bottom 658 (sim/results/summary.md) */
@@ -37,11 +55,13 @@ export function hallCode(pos, s = {}) {
  *            { corruptEvery } every n-th line arrives with a damaged number
  *            { truncateEvery } an F line at every n-th stream line arrives cut to "F <t>"
  *            { silentF } F lines at every n-th stream line vanish (a short force record)
+ *            { silentC } C lines at every n-th stream line vanish (a hole in the force curve)
+ *            (these apply while a PRESS or a FORCE runs)
  */
 export class MockBoard {
   constructor({ onLine, seed = 1, sw = {}, t0 = 1_000_000, lossy = {} } = {}) {
     this.onLine = onLine || (() => {});
-    this.sw = sw;
+    this.sw = { rampNm: 40_000, ...sw };
     this.lossy = lossy;
     this.nStream = 0;
     this.lost = 0;
@@ -56,6 +76,7 @@ export class MockBoard {
     this.load = null;   // wobble spring: { angleDeg } or null
     this.rng = seed >>> 0 || 1;
     this.tare = 0;
+    this.dir = 1;       // press (moving down) or release (moving up): the switch's hysteresis
   }
 
   noise(amp) {
@@ -73,10 +94,12 @@ export class MockBoard {
   /** a stream line through the (optionally lossy) transport */
   outStream(s) {
     const k = ++this.nStream;
-    const { dropEvery, silentEvery, corruptEvery, truncateEvery, silentF } = this.state === 'PRESSING' ? this.lossy : {};
+    const { dropEvery, silentEvery, corruptEvery, truncateEvery, silentF, silentC } =
+      this.state === 'PRESSING' || this.state === 'FORCE' ? this.lossy : {};
     if (truncateEvery && s[0] === 'F' && k % truncateEvery === 0) { this.onLine(s.split(' ').slice(0, 2).join(' ')); return; }
     if (silentF && s[0] === 'F' && k % silentF === 0) return;
     if (dropEvery && k % dropEvery === 0) { this.lost += 1; return; }
+    if (silentC && s[0] === 'C' && k % silentC === 0) return;
     if (silentEvery && k % silentEvery === 0) return;
     if (corruptEvery && k % corruptEvery === 0) { this.onLine(s.replace(/ (-?\d)(\d*)$/, ' $1.$2x')); return; }
     this.onLine(s);
@@ -87,6 +110,30 @@ export class MockBoard {
     this.state = 'IDLE';
     this.job = null;
     this.out(err ? `ERR PRESS ${err} ${tail}` : `DONE PRESS ${tail}`);
+  }
+
+  endForce(err) {
+    const j = this.job;
+    const tail = `n=${j.n} lost=${this.lost - j.lost0} missed=0`;
+    this.state = 'IDLE';
+    this.job = null;
+    this.out(err ? `ERR FORCE ${err} ${tail}` : `DONE FORCE ${tail}`);
+  }
+
+  /** the firmware's C sampling rule (app.c fc_sample): first sample, next grid cell, or 2 gf */
+  forceSample(dir, f, force = false) {
+    const j = this.job;
+    const x = this.stub - this.z();
+    const cell = (v) => Math.floor(v / j.step);
+    if (!force && j.any) {
+      const next = dir > 0 ? cell(x) > cell(j.lastX) : cell(x) < cell(j.lastX);
+      if (!next && Math.abs(f - j.lastF) < 2000) return;
+    }
+    this.outStream(`C ${(this.t - 300) >>> 0} ${dir} ${Math.round(x)} ${Math.round(f)}`);
+    j.n += 1;
+    j.any = true;
+    j.lastX = x;
+    j.lastF = Math.round(f);
   }
 
   write(line) {
@@ -104,6 +151,7 @@ export class MockBoard {
       case 'CLEAR': this.out('OK CLEAR'); return;
       case 'STOP':
         if (this.job?.kind === 'press') this.endPress('stopped');
+        if (this.job?.kind === 'force') this.endForce('stopped');
         this.job = null; this.state = 'IDLE'; this.out('OK STOP'); return;
       case 'HOME':
         if (this.state !== 'IDLE') return void busy();
@@ -134,6 +182,21 @@ export class MockBoard {
         this.job = { kind: 'press', phase: 0, v, fs, n, done: 0, failed: false, top: this.pos, lost0: this.lost };
         return;
       }
+      case 'FORCE': {
+        if (this.state !== 'IDLE') return void busy();
+        if (!this.homed || this.stub === null) { this.out('ERR FORCE not_zeroed'); return; }
+        if (w.length > 4 || !a.every(Number.isInteger)) { this.out('ERR FORCE bad_args'); return; }
+        const [vu, lg, su] = [a[0] ?? 100, a[1] ?? 100, a[2] ?? 10];
+        if (!(vu >= 10 && vu <= 200)) { this.out('ERR FORCE speed'); return; }
+        if (!(lg >= 20 && lg <= 200)) { this.out('ERR FORCE flimit'); return; }
+        if (!(su >= 2 && su <= 100)) { this.out('ERR FORCE step'); return; }
+        if (this.z() < this.stub + 300_000) { this.out('ERR FORCE start_too_low'); return; }
+        this.state = 'FORCE';
+        this.out(`OK FORCE v=${vu * 1000} flimit=${lg * 1000} step=${su * 1000} cap=${lg * 1000 + 20000}`);
+        this.job = { kind: 'force', phase: 0, v: vu * 1000, lim: lg * 1000, step: su * 1000, top: this.pos,
+          n: 0, any: false, lastX: 0, lastF: 0, failed: false, lost0: this.lost };
+        return;
+      }
       case 'RAISE':
         if (this.state !== 'IDLE') return void busy();
         this.state = 'MOVING';
@@ -150,8 +213,8 @@ export class MockBoard {
     }
   }
 
-  swForce(pos) { return this.sw.noSwitch ? 0 : switchForceMgf(pos, this.sw); }
-  force() { return this.swForce(this.pos) + this.noise(80); }
+  swForce(pos, dir = 1) { return this.sw.noSwitch ? 0 : switchForceMgf(pos, this.sw, dir); }
+  force() { return this.swForce(this.pos, this.dir) + this.noise(this.sw.noiseMgf ?? 80); }
 
   /** U2 field in nT (bench axes): Bz from the magnet, Bx/By from the wobble spring's push */
   u2() {
@@ -169,6 +232,7 @@ export class MockBoard {
   moveToward(target, v) {
     const d = target - this.pos;
     const s = v / 1000;
+    if (d) this.dir = d < 0 ? 1 : -1;
     if (Math.abs(d) <= s) { this.pos = target; return true; }
     this.pos += Math.sign(d) * s;
     return false;
@@ -181,6 +245,7 @@ export class MockBoard {
   tick() {
     this.t += 1000;
     const j = this.job;
+    let fNow = null;    // one force reading per tick, shared by the C and F lines
     if (j) {
       if (j.kind === 'home') {
         if (j.phase === 0 && this.moveToward(LIM_UP, 2_000_000)) j.phase = 1;
@@ -208,18 +273,36 @@ export class MockBoard {
           else if (++j.done < j.n) j.phase = 0;
           else this.endPress(null);
         }
+      } else if (j.kind === 'force') {
+        if (j.phase === 0) {
+          const end = this.moveToward(this.stub + this.home - 5_000_000, j.v);
+          fNow = this.force();
+          this.forceSample(1, fNow);
+          if (fNow >= j.lim) {
+            if (Math.round(fNow) !== j.lastF) this.forceSample(1, fNow, true);   // the turning point
+            j.phase = 1;
+            j.any = false;
+          } else if (end) { j.failed = true; j.phase = 1; j.any = false; }
+        } else {
+          const end = this.moveToward(j.top, j.v);
+          fNow = this.force();
+          this.forceSample(-1, fNow);
+          if (end) this.endForce(j.failed ? 'no_limit' : null);
+        }
       } else if (j.kind === 'move') {
         if (this.moveToward(j.target, j.v)) { this.state = 'IDLE'; this.job = null; }
       }
     }
-    const streaming = this.stream || this.state === 'PRESSING' || this.state === 'ZEROING';
-    // U2 like the firmware: Z only at 1 kHz during touch-off and presses (B), XYZ at 250 Hz otherwise (M)
-    const pressMode = this.state === 'PRESSING' || this.state === 'ZEROING';
+    const contact = this.state === 'PRESSING' || this.state === 'ZEROING' || this.state === 'FORCE' ||
+      (j && j.kind === 'force');   // the tick that ended a FORCE run still streams
+    const streaming = this.stream || contact;
+    // U2 like the firmware: Z only at 1 kHz during touch-off, presses and force curves (B), XYZ at 250 Hz otherwise (M)
+    const pressMode = contact;
     const u2Now = !pressMode && this.t % 4000 === 0;
     if (streaming) {
       const hall = hallCode(this.pos, this.sw) + Math.round(this.noise(1));
       this.outStream(`S ${this.t >>> 0} ${Math.round(this.z())} ${hall}`);
-      const f = this.force();
+      const f = fNow ?? this.force();
       this.outStream(`F ${(this.t - 300) >>> 0} ${Math.round(f * 1e6 / 466000)} ${Math.round(f)}`);
     }
     if (pressMode && this.t % 1000 === 0) this.outStream(`B ${(this.t - 50) >>> 0} ${this.u2()[2]}`);

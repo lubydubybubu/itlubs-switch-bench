@@ -13,9 +13,19 @@ static int nlines;
 static long nstream[3];
 static int drop_every;     /* refuse every n-th stream line (a full transport) */
 static long ndropped;
+/* force-curve samples (C lines) are parsed and kept apart */
+#define NC_MAX 8192
+static long nc, c_dir[NC_MAX], c_x[NC_MAX], c_f[NC_MAX];
 static int out(void *ctx, const char *l)
 {
     (void)ctx;
+    if (l[0] == 'C' && l[1] == ' ') {
+        unsigned long t;
+        if (nc < NC_MAX && sscanf(l, "C %lu %ld %ld %ld", &t, &c_dir[nc], &c_x[nc], &c_f[nc]) == 4) nc++;
+        else nc = NC_MAX + 1;   /* malformed or too many: fails the checks */
+        if (drop_every && nc % drop_every == 0) { ndropped++; return -1; }
+        return 0;
+    }
     if ((l[0] == 'S' || l[0] == 'F' || l[0] == 'M') && l[1] == ' ') {
         long k = ++nstream[l[0] == 'S' ? 0 : l[0] == 'F' ? 1 : 2];
         if (drop_every && k % drop_every == 0) { ndropped++; return -1; }
@@ -131,6 +141,7 @@ static void setup(app_t *a, bench_t *b)
     b->lc_off = LC_OFFSET;
     sense(b);
     nlines = 0;
+    nc = 0;
     nstream[0] = nstream[1] = nstream[2] = 0;
     drop_every = 0;
     ndropped = 0;
@@ -829,6 +840,239 @@ int main(void)
     CHECK(run_until(&a, &b, "FAULT OVERDUE", 2));
     CHECK(!app_driver_on(&a) && (a.latched & (1u << FAULT_OVERDUE)));
     b.overdue = 0;
+
+
+    /* FORCE: force curve, press to F_limit and release, C lines on a 10 um travel grid */
+    setup(&a, &b);
+    app_line(&a, "FORCE");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE not_homed"));
+    app_line(&a, "HOME");
+    CHECK(run_until(&a, &b, "DONE HOME", 20000));
+    app_line(&a, "FORCE");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE not_zeroed"));
+    app_line(&a, "ZERO");
+    CHECK(run_until(&a, &b, "DONE ZERO", 120000));
+    app_line(&a, "FORCE 5");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE speed"));
+    app_line(&a, "FORCE 201");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE speed"));
+    app_line(&a, "FORCE 100 201");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE flimit"));
+    app_line(&a, "FORCE 100 -2147483647");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE flimit"));
+    app_line(&a, "FORCE 100 100 1");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE step"));
+    app_line(&a, "FORCE 100 100 2147483647");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE step"));
+    app_line(&a, "FORCE 100 100 10 1");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE bad_args"));
+    CHECK(a.st == ST_IDLE && !app_driver_on(&a));
+    {
+        double top = b.st.pos_nm;
+        nlines = 0;
+        nc = 0;
+        b.peak_mgf = 0;
+        app_line(&a, "FORCE");
+        CHECK(!strcmp(lines[nlines - 1], "OK FORCE v=100000 flimit=100000 step=10000 cap=120000"));
+        CHECK(a.st == ST_FORCE && app_driver_on(&a));
+        app_line(&a, "PRESS 500");
+        CHECK(!strcmp(lines[nlines - 1], "ERR PRESS busy st=FORCE"));
+        CHECK(run_until(&a, &b, "DONE FORCE", 120000));
+        char want[64];
+        snprintf(want, sizeof want, "DONE FORCE n=%ld lost=0 missed=0", nc);
+        CHECK(!strcmp(lines[nlines - 1], want));
+        CHECK(count("DONE FORCE") + count("ERR FORCE") == 1);
+        CHECK(!find("FAULT"));
+        CHECK(a.st == ST_IDLE && !app_driver_on(&a));
+        CHECK_NEAR(b.st.pos_nm, top, 3000);              /* back at the start height */
+        CHECK(b.peak_mgf >= 100000 && b.peak_mgf < 103000); /* stops within ~0.3 um of F_limit (10 gf/um bottom) */
+        CHECK(nc > 800 && nc < 1100);
+        /* one press run then one release run */
+        long k = 0;
+        while (k < nc && c_dir[k] == 1) k++;
+        long npress = k;
+        while (k < nc && c_dir[k] == -1) k++;
+        CHECK_EQ(k, nc);
+        CHECK(npress > 400 && nc - npress > 380);
+        CHECK_NEAR(c_x[0], -500000, 3000);               /* starts 0.5 mm above the ZERO contact */
+        CHECK_NEAR(c_x[nc - 1], -500000, 12000);         /* and ends there */
+        long xmax = 0, firstc = -1, gaps = 0;
+        for (long i = 0; i < nc; i++) {
+            if (c_x[i] > xmax) xmax = c_x[i];
+            /* press: travel never goes back; release: never forward, but for one encoder count of
+             * closed-loop dither at the turn-around, where the 2 gf rule samples */
+            if (i && i < npress) CHECK(c_x[i] >= c_x[i - 1]);
+            if (i > npress) CHECK(c_x[i] <= c_x[i - 1] + 1954);
+            if (i && i != npress && labs(c_x[i] - c_x[i - 1]) > 10000 + 1953 + 1) gaps++;
+            if (firstc < 0 && i < npress && c_f[i] > 3000) firstc = i;
+        }
+        CHECK_EQ(gaps, 0);                               /* no hole in the 10 um grid */
+        CHECK(firstc > 0 && labs(c_x[firstc]) <= 4000);  /* the contact is travel 0 (ZERO's 3 gf) */
+        CHECK_NEAR(xmax, 3500000 + 1750, 4000);          /* bottom-out at 3.5 mm, 100 gf at +1.75 um */
+        CHECK_NEAR(c_f[npress - 1], 100000, 3000);       /* the turning point is a sample */
+        /* spring zone: one sample per 10 um cell (+ the 2 gf force rule: 52 gf over the zone) */
+        long nz = 0;
+        for (long i = 0; i < npress; i++) nz += c_x[i] >= 500000 && c_x[i] < 3000000;
+        CHECK(nz >= 250 && nz <= 260);
+        /* a mid-travel sample matches the switch model (30 gf + 15 gf/mm) */
+        for (long i = 0; i < npress; i++)
+            if (c_x[i] >= 2000000) { CHECK_NEAR(c_f[i], 30000 + 15 * c_x[i] / 1000, 300); break; }
+    }
+    /* F_limit never reached: the run goes 5 mm below the contact and back, ERR FORCE no_limit */
+    b.no_switch = 1;
+    nlines = 0;
+    app_line(&a, "FORCE 200");
+    CHECK(run_until(&a, &b, "ERR FORCE", 120000));
+    CHECK(!strncmp(lines[nlines - 1], "ERR FORCE no_limit n=", 21));
+    CHECK(a.st == ST_IDLE && !app_driver_on(&a));
+    b.no_switch = 0;
+    /* STOP: exactly one terminal line, then a controlled stop */
+    nlines = 0;
+    app_line(&a, "FORCE 200");
+    run(&a, &b, 1000);
+    app_line(&a, "STOP");
+    CHECK(!strncmp(lines[nlines - 2], "ERR FORCE stopped n=", 20));
+    CHECK(!strcmp(lines[nlines - 1], "OK STOP"));
+    run(&a, &b, 500);
+    CHECK(a.st == ST_IDLE && !app_driver_on(&a));
+    CHECK(count("ERR FORCE") == 1 && !find("DONE FORCE"));
+
+    /* FORCE cap: above F_limit + 20 gf the run latches OVERLOAD (far below the 250 gf limit) and
+     * backs off 1 mm like any overload in contact; STOP keeps it, CLEAR re-checks, ZERO again */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    app_line(&a, "FORCE 200 50");
+    CHECK(find("OK FORCE v=200000 flimit=50000 step=10000 cap=70000"));
+    run(&a, &b, 4000);                                    /* 0.3 mm into the travel: ~35 gf */
+    CHECK(a.st == ST_FORCE);
+    b.extra_mgf = 40000;                                  /* a 40 gf jump: 75 gf > cap, < 250 gf */
+    CHECK(run_until(&a, &b, "FAULT OVERLOAD", 3));
+    CHECK(a.latched & (1u << FAULT_OVERLOAD));
+    CHECK(!a.zero_valid && a.retreat && app_driver_on(&a));
+    CHECK(!find("DONE FORCE") && !find("ERR FORCE"));    /* the FAULT line is the outcome */
+    b.extra_mgf = 0;
+    CHECK(run_until(&a, &b, "RETREAT_DONE", 3000));
+    CHECK(!app_driver_on(&a));
+    app_line(&a, "STOP");
+    CHECK(a.st == ST_FAULT);
+    app_line(&a, "FORCE");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE fault=OVERLOAD"));
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "OK CLEAR"));
+    app_line(&a, "FORCE");
+    CHECK(!strcmp(lines[nlines - 1], "ERR FORCE not_zeroed"));
+    /* the cap is FORCE's only: after the run, 75 gf idle is no fault (250 gf still is) */
+    b.extra_mgf = 75000;
+    run(&a, &b, 20);
+    CHECK(count("FAULT OVERLOAD") == 1 && a.st == ST_IDLE);
+    CHECK_EQ(a.ovl_cap_mgf, 0);
+    b.extra_mgf = 0;
+
+    /* the tripped FORCE cap is part of the latched fault: STOP right after the trip (retreat cut
+     * short) with the load held, then CLEAR must re-check against 70 gf, not 250 gf (review of #7) */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    app_line(&a, "FORCE 200 50");
+    run(&a, &b, 4000);
+    b.extra_mgf = 40000;
+    CHECK(run_until(&a, &b, "FAULT OVERLOAD", 3));
+    app_line(&a, "STOP");                                 /* retreat interrupted, the load stays */
+    CHECK(find("OK STOP fault=OVERLOAD") && !app_driver_on(&a) && !a.retreat);
+    CHECK_EQ(a.ovl_cap_mgf, 70000);
+    run(&a, &b, 50);
+    CHECK(a.force_mgf > 70000 && a.force_mgf < 250000);  /* ~75 gf: above the cap, below 250 gf */
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CLEAR OVERLOAD"));
+    CHECK(a.st == ST_FAULT && (a.latched & (1u << FAULT_OVERLOAD)));
+    app_line(&a, "STOP");                                 /* a second STOP changes nothing */
+    run(&a, &b, 500);
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CLEAR OVERLOAD"));
+    CHECK_EQ(a.ovl_cap_mgf, 70000);
+    app_line(&a, "RAISE 1000");
+    CHECK(!strcmp(lines[nlines - 1], "ERR RAISE fault=OVERLOAD"));
+    /* reference-changing commands are refused while latched (review 2 of #7): LCAL 1 used to rescale
+     * the 75 gf to 0 and let CLEAR and RAISE through */
+    app_line(&a, "LCAL 1");
+    CHECK(!strcmp(lines[nlines - 1], "ERR LCAL fault=OVERLOAD"));
+    CHECK_EQ(a.lc_ngf_per_code, 466000);
+    app_line(&a, "ZERO");
+    CHECK(!strcmp(lines[nlines - 1], "ERR ZERO fault=OVERLOAD"));
+    app_line(&a, "CARDSET 1 1 1 16000 2048 1000000 1330");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET fault=OVERLOAD"));
+    run(&a, &b, 5);
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CLEAR OVERLOAD"));
+    app_line(&a, "RAISE 1000");
+    CHECK(!strcmp(lines[nlines - 1], "ERR RAISE fault=OVERLOAD"));
+    CHECK(!app_driver_on(&a));
+    /* and even if the gain changed anyway, CLEAR re-computes the force from the raw code with the
+     * gain and tares captured at the trip */
+    a.lc_ngf_per_code = 1;
+    run(&a, &b, 5);
+    CHECK(a.force_mgf < 1000);                            /* the live reading now looks unloaded */
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CLEAR OVERLOAD"));
+    a.lc_ngf_per_code = 466000;
+    run(&a, &b, 5);
+    /* the load drops to 60 gf (still on the switch, below the cap): CLEAR succeeds, the cap goes */
+    b.extra_mgf = 25000;
+    run(&a, &b, 5);
+    CHECK(a.force_mgf > 50000 && a.force_mgf <= 70000);
+    app_line(&a, "CLEAR");
+    CHECK(!strcmp(lines[nlines - 1], "OK CLEAR"));
+    CHECK(a.st == ST_IDLE && !a.latched && !a.zero_valid);
+    CHECK_EQ(a.ovl_cap_mgf, 0);
+    b.extra_mgf = 75000;                                  /* idle: back to the 250 gf limit */
+    run(&a, &b, 20);
+    CHECK(count("FAULT OVERLOAD") == 1 && a.st == ST_IDLE);
+    b.extra_mgf = 0;
+    /* the cap ends with a run that ends without a fault (STOP of a FORCE run) */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    app_line(&a, "FORCE 200");
+    run(&a, &b, 1000);
+    CHECK_EQ(a.ovl_cap_mgf, 120000);
+    /* reference-changing commands are refused during an active FORCE run */
+    app_line(&a, "LCAL 1");
+    CHECK(!strcmp(lines[nlines - 1], "ERR LCAL busy st=FORCE"));
+    app_line(&a, "ZERO");
+    CHECK(!strcmp(lines[nlines - 1], "ERR ZERO busy st=FORCE"));
+    app_line(&a, "HOME");
+    CHECK(!strcmp(lines[nlines - 1], "ERR HOME busy st=FORCE"));
+    app_line(&a, "CARDSET 1 1 1 16000 2048 1000000 1330");
+    CHECK(!strcmp(lines[nlines - 1], "ERR CARDSET busy st=FORCE"));
+    CHECK(a.lc_ngf_per_code == 466000 && a.st == ST_FORCE && a.zero_valid);
+    app_line(&a, "STOP");
+    run(&a, &b, 500);
+    CHECK(a.st == ST_IDLE && a.ovl_cap_mgf == 0);
+    /* idle and unlatched, LCAL is accepted (calibration) */
+    app_line(&a, "LCAL 470000");
+    CHECK(!strcmp(lines[nlines - 1], "OK LCAL 470000"));
+    CHECK_EQ(a.lc_ngf_per_code, 470000);
+    app_line(&a, "LCAL 0");
+    CHECK(!strcmp(lines[nlines - 1], "ERR LCAL range"));
+
+    /* lost C lines are counted (lost=) and the e-stop still stops a FORCE run at once */
+    setup(&a, &b);
+    home_and_zero(&a, &b);
+    drop_every = 7;
+    app_line(&a, "FORCE 200");
+    CHECK(run_until(&a, &b, "DONE FORCE", 120000));
+    {
+        const char *d = find("DONE FORCE");
+        long n = -1, lost = -1;
+        CHECK(d && sscanf(d, "DONE FORCE n=%ld lost=%ld", &n, &lost) == 2);
+        CHECK(lost >= n / 7 - 1 && lost > 0);
+        CHECK_EQ(a.ovl_cap_mgf, 0);                    /* a completed run drops its cap */
+    }
+    drop_every = 0;
+    app_line(&a, "FORCE 200");
+    run(&a, &b, 2000);
+    b.estop = 1;
+    CHECK(run_until(&a, &b, "FAULT ESTOP", 2));
+    CHECK(!app_driver_on(&a) && a.st == ST_FAULT && !a.zero_valid);
+    b.estop = 0;
 
     /* lossy drive (2 % short over the 15 mm homing travel): still lands on the encoder */
     setup(&a, &b);

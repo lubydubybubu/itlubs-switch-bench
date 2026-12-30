@@ -12,7 +12,7 @@
 
 #define FW_VERSION "0.1.0"
 
-typedef enum { ST_IDLE, ST_HOMING, ST_ZEROING, ST_PRESSING, ST_MOVING, ST_FAULT } state_t;
+typedef enum { ST_IDLE, ST_HOMING, ST_ZEROING, ST_PRESSING, ST_MOVING, ST_FORCE, ST_FAULT } state_t;
 
 typedef struct {
     uint32_t t_us;              /* TIM2 time of the 1 kHz tick (encoder latch, ADC start) */
@@ -62,6 +62,16 @@ typedef struct app {
      *               sets it; any fault, an unhealthy load cell (DRDY silence, SPI error, rail)
      *               even while idle, HOME, and the start of any ZERO clear it. */
     uint32_t latched;           /* 1 << fault_t */
+    int32_t ovl_cap_mgf;        /* > 0: the active overload threshold below the 250 gf limit (FORCE:
+                                 * F_limit + 20 gf).  Set when a FORCE run starts; part of the fault
+                                 * state: it stays through a latched OVERLOAD, STOP and a refused CLEAR,
+                                 * and only a successful CLEAR or a FORCE that ends without a fault
+                                 * drops it.  CLEAR re-checks OVERLOAD against it. */
+    /* force references captured when OVERLOAD latched (gain and both tares): CLEAR re-computes the
+     * force from the raw code with these, so no later recalibration can hide the load.  (LCAL and
+     * ZERO are refused while anything is latched anyway: authorize().) */
+    bool ovl_ref_valid;
+    int32_t ovl_ngf_per_code, ovl_tare, ovl_tare0;
     bool zero_valid;
     bool stub_known;            /* a stub height was measured in this homed frame (speed zone only) */
     int32_t stub_z_nm;          /* touch-off height, homed frame */
@@ -76,6 +86,13 @@ typedef struct app {
     int32_t press_v, press_fstop_mgf, press_left, press_top_nm, press_n, press_done;
     bool press_failed;
     uint32_t press_drops0, press_missed0;
+    /* force curve (FORCE): press to F_limit, release to the start; C lines at a fixed travel step
+     * (and a force step on the steep parts), travel from the ZERO contact */
+    int32_t fc_v, fc_limit_mgf, fc_step_nm, fc_top_nm;
+    int32_t fc_last_x_nm, fc_last_mgf;  /* last emitted sample */
+    bool fc_any;                        /* a sample was emitted in this direction */
+    bool fc_failed;                     /* F_limit not reached within the depth */
+    uint32_t fc_n;                      /* C lines emitted (lost ones included) */
     uint32_t drops;             /* output lines the transport refused */
     /* hold */
     uint32_t hold_left_ms;

@@ -2,7 +2,8 @@
 import { parseLine, cmd, PROTO_VERSION } from './lib/protocol.js';
 import { stats, wobble, codeToMv, codeToMt } from './lib/analysis.js';
 import { PressSession } from './lib/run.js';
-import { drawChart } from './lib/chart.js';
+import { drawChart, drawForceCurve } from './lib/chart.js';
+import { ForceSession, toCsv, forceAxes } from './lib/forcecurve.js';
 import { SerialTransport, MockTransport } from './lib/serial.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +16,8 @@ const st = {
   summary: null,
   runOk: false,     // the last run is valid (complete, nothing lost): only then batchable
   batch: [],
+  force: new ForceSession(),   // FORCE request -> recording -> verdict
+  fc: null,         // last force-curve run: { curve, result, ok, meta }
   wob: { step: 0, before: null, loaded: null },
 };
 
@@ -26,7 +29,7 @@ function log(s) {
 function setConnected(on, label) {
   $('connPill').textContent = on ? label : '연결 안 됨';
   $('connPill').dataset.kind = on ? 'on' : 'off';
-  for (const id of ['btnClose', 'btnStop', 'btnClear', 'btnHome', 'btnZero', 'btnRaise', 'btnPress', 'btnWobble']) $(id).disabled = !on;
+  for (const id of ['btnClose', 'btnStop', 'btnClear', 'btnHome', 'btnZero', 'btnRaise', 'btnPress', 'btnWobble', 'btnForce']) $(id).disabled = !on;
   $('btnSerial').disabled = on;
   $('btnMock').disabled = on;
 }
@@ -42,6 +45,12 @@ function onLine(line) {
   if (!m) return;
   const run = st.press.feed(m);
   if (run) finishPress(run);
+  const fc = st.force.feed(m);
+  if (fc) finishForce(fc);
+  if (m.type === 'C') {
+    $('fcState').textContent = `${m.d === 1 ? '누르기' : '떼기'} ${(m.x / 1e6).toFixed(3)} mm · ${(m.mgf / 1000).toFixed(1)} gf`;
+    return;
+  }
   if (m.type === 'S' || m.type === 'F' || m.type === 'M' || m.type === 'B') {
     if (m.type === 'S') $('chipZ').textContent = `z ${(m.z / 1e6).toFixed(3)} mm`;
     return;
@@ -88,7 +97,7 @@ async function connect(kind) {
     log('이 브라우저에는 Web Serial이 없습니다(Chrome / Edge 데스크톱).');
     return;
   }
-  const t = new T(onLine, () => { st.t = null; st.press.cancel(); setConnected(false); log('연결 끊김'); });
+  const t = new T(onLine, () => { st.t = null; st.press.cancel(); st.force.cancel(); setConnected(false); log('연결 끊김'); });
   try {
     await t.open();
   } catch (e) {
@@ -211,6 +220,80 @@ function renderBatch() {
   }
 }
 
+// ---------------------------------------------------------------- force curve
+function startForce() {
+  let line;
+  const speed = Number($('fcSpeed').value);
+  try {
+    line = cmd.force(speed, Number($('fcLimit').value), Number($('fcStep').value));
+  } catch (e) {
+    log(`입력 확인: ${e.message}`);
+    return;
+  }
+  if (!st.t || !st.force.request()) {
+    log('포스 커브 측정이 진행 중입니다');
+    return;
+  }
+  st.fcMeta = { sample: $('sampleName').value, speed_um_s: speed, f_limit_gf: Number($('fcLimit').value),
+    step_um: Number($('fcStep').value), time: new Date().toISOString() };
+  $('fcState').textContent = '측정 중…';
+  send(line);
+}
+
+function finishForce(run) {
+  if (run.refused) {
+    $('fcState').textContent = '';
+    log(`포스 커브 거절: ${run.reasons.join(', ')}`);
+    return;
+  }
+  st.fc = { ...run, meta: st.fcMeta ?? {} };
+  $('fcState').textContent = run.ok ? '완료' : `유효하지 않음: ${run.reasons.join(', ')}`;
+  if (!run.ok) log(`포스 커브: ${run.reasons.join(', ')}`);
+  renderForce();
+  $('btnForceCsv').disabled = !(run.curve.press.length || run.curve.release.length);
+}
+
+function renderForce() {
+  const fc = st.fc;
+  const r = fc?.result;
+  const ok = !!fc?.ok && !!r?.ok;   // numbers and markers only for a valid run (forceVerdict)
+  const tb = $('fcTable').tBodies[0];
+  tb.replaceChildren();
+  const rows = [
+    ['시작압', ok ? r.initialGf : NaN, 1, 'gf', ok ? `${fmt(r.initialMm, 3)} mm` : ''],
+    ['바닥압', ok ? r.bottomGf : NaN, 1, 'gf', ok ? `${fmt(r.travelMm, 3)} mm` : ''],
+    ['총 이동거리 (접촉 → 바닥)', ok ? r.travelMm : NaN, 3, 'mm', ''],
+    ['히스테리시스 (누르기 − 떼기)', ok ? r.hystGf : NaN, 1, 'gf', ok ? `${fmt(r.midMm, 2)} mm (중간)` : ''],
+  ];
+  for (const [name, v, d, unit, where] of rows) {
+    const tr = tb.insertRow();
+    for (const c of [name, fmt(v, d), unit, where]) tr.insertCell().textContent = c;
+  }
+  if (fc && !ok) {
+    const tr = tb.insertRow();
+    for (const c of ['유효하지 않음', fc.reasons.join(', ') || r?.reason || '', '', '']) tr.insertCell().textContent = c;
+  }
+  const curve = fc?.curve ?? { press: [], release: [] };
+  drawForceCurve($('chartFC'), curve, ok ? { initial: { x: r.initialMm, f: r.initialGf }, bottom: { x: r.travelMm, f: r.bottomGf } } : {},
+    forceAxes(r));
+}
+
+function exportForceCsv() {
+  const fc = st.fc;
+  if (!fc) return;
+  // an invalid run exports its samples but no result numbers
+  const res = fc.ok ? fc.result : { ok: false, reason: fc.reasons.join('; ') || fc.result?.reason || 'invalid' };
+  const csv = toCsv(fc.curve, res, { ...fc.meta, valid: fc.ok ? 1 : 0 });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+  const name = (fc.meta.sample || 'switch').replace(/[^\w.-]+/g, '_');
+  a.download = `forcecurve_${name}_${(fc.meta.time || '').replace(/[:.]/g, '-')}.csv`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // ---------------------------------------------------------------- wobble
 const WOB_LABEL = ['무하중 재기', '스프링을 꽂고: 하중 재기', '스프링을 빼고: 무하중 재기'];
 
@@ -256,10 +339,13 @@ function init() {
   $('btnPress').addEventListener('click', startPress);
   $('btnAddBatch').addEventListener('click', addBatch);
   $('btnWobble').addEventListener('click', wobbleClick);
+  $('btnForce').addEventListener('click', startForce);
+  $('btnForceCsv').addEventListener('click', exportForceCsv);
   if (!SerialTransport.available()) $('btnSerial').title = 'Web Serial 없음: Chrome / Edge 데스크톱에서 여세요';
   setConnected(false);
   renderBatch();
   for (const id of ['chartB', 'chartF', 'chartD']) drawChart($(id), [], { xLabel: '', yLabel: '' });
+  renderForce();
 }
 
 init();

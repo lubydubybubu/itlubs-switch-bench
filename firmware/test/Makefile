@@ -2,7 +2,7 @@
 #   test_zaxis   src/zaxis.c: trapezoid profile reaches the target without overshoot, speed and
 #                acceleration limits, step count = distance / 312.5 nm, stop / halt, the closed
 #                loop trims out a lossy drive (encoder truth), following error on a stalled motor
-#   test_safety  src/safety.c: every fault rule and its priority, encoder in-pole mismatch wrap
+#   test_safety  src/safety.c: every fault rule and its priority (FORCE cap incl.), encoder in-pole mismatch wrap
 #   test_proto   src/proto.c: commands, argument counts and ranges, overflowing lines dropped
 #   test_lcell   src/lcell.c: lcell_poll on mocked TIM2 / SPI (clock read after the capture, DRDY
 #                after the tick snapshot, SPI failure kept stale and counted, overcapture, wrap)
@@ -13,7 +13,9 @@
 #   test_app     src/app.c + zaxis + safety + proto on a simulated stage (steps -> carriage ->
 #                AS5311 counts, upper limit switch, KS-20 spring + bottom-out on the load cell):
 #                HOME (fast, back off, slow, clear), ZERO touch-off, PRESS cycles to F_stop and
-#                back, RAISE, HOLD averages, STOP, faults (e-stop, overload, DRDY silence + 1 mm
+#                back, FORCE curve (C samples on the travel grid, press then release, travel 0 at
+#                the ZERO contact, stop at F_limit, cap F_limit + 20 gf latches OVERLOAD + retreat,
+#                no_limit, STOP, lost lines, e-stop), RAISE, HOLD averages, STOP, faults (e-stop, overload, DRDY silence + 1 mm
 #                retreat, heartbeat, unhomed travel, soft limit, stalled motor), stream lines;
 #                idle boot with drift + stale DRDY (no steps, no EN, no retreat), retreat aborts
 #                (STOP, stall, host loss, e-stop), ZERO lift-before-tare and tare-shift refusal,

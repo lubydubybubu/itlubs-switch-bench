@@ -61,8 +61,34 @@
       </div>
     </section>
 
+    <section class="card" id="forceCard">
+      <h2>3. 포스 커브</h2>
+      <p class="hint">접촉 영점(ZERO) 위에서 천천히 바닥까지 눌렀다가(누르기) F_limit에서 돌아와 처음 높이까지 뗍니다(떼기). 이동 0 = 영점의 3 gf 접촉. 샘플은 이동 간격마다(그리고 힘 2 gf마다) 하나입니다. F_limit + 20 gf를 넘으면 보드가 과부하 고장으로 멈춥니다. 시작압·바닥압의 정의는 DESIGN 3.6.1.</p>
+      <div class="row">
+        <label>속도 <input type="number" id="fcSpeed" value="100" min="10" max="200" step="1"> µm/s</label>
+        <label>F_limit <input type="number" id="fcLimit" value="100" min="20" max="200" step="1"> gf</label>
+        <label>간격 <input type="number" id="fcStep" value="10" min="2" max="100" step="1"> µm</label>
+        <button type="button" id="btnForce" disabled>포스 커브 측정 (FORCE)</button>
+        <button type="button" id="btnForceCsv" disabled>CSV 내보내기</button>
+        <span id="fcState" class="hint"></span>
+      </div>
+      <table class="results" id="fcTable">
+        <thead><tr><th>항목</th><th>값</th><th>단위</th><th>위치</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <figure class="fc">
+        <canvas id="chartFC" aria-label="포스 커브: 힘–이동, 누르기와 떼기"></canvas>
+        <figcaption class="fc-legend">
+          <span class="lg lg-press">누르기</span>
+          <span class="lg lg-release">떼기</span>
+          <span class="lg lg-initial">시작압</span>
+          <span class="lg lg-bottom">바닥압</span>
+        </figcaption>
+      </figure>
+    </section>
+
     <section class="card" id="wobbleCard">
-      <h2>3. 자기 흔들림 (U2 Bx/By)</h2>
+      <h2>4. 자기 흔들림 (U2 Bx/By)</h2>
       <p class="hint">Z를 올린 뒤 인덱스 자리에 스프링을 꽂고 뺄 때마다 버튼을 누릅니다: 무하중 → 하중 → 무하중(각 0.2 s 평균). 흔들림 = 하중 − 두 무하중 평균. 자석 등가 µm는 공칭 S_x(−0.827 µT/µm)로 계산하며 옆밀림과 기울기가 섞인 값입니다.</p>
       <div class="row">
         <label>자리 <select id="wobbleAngle"></select></label>
@@ -76,7 +102,7 @@
     </section>
 
     <section class="card" id="batchCard">
-      <h2>4. 배치</h2>
+      <h2>5. 배치</h2>
       <table class="results" id="batchTable">
         <thead><tr><th>시료</th><th>스트로크 mm</th><th>예압 gf</th><th>바닥 힘 gf</th><th>쉼 카운트</th><th>바닥 카운트</th><th>바닥 mT(공칭)</th></tr></thead>
         <tbody></tbody>

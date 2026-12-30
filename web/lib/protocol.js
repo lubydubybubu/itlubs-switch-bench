@@ -31,6 +31,13 @@ export function parseLine(line) {
     case 'B':
       // U2 in press mode (touch-off and presses): Z only, 1 kHz; t is the Z conversion centre
       return sample(w, ['t', 'bz'], s);
+    case 'C': {
+      // force curve (FORCE): t = force capture time, d = 1 press / -1 release, x = travel from the
+      // ZERO contact (nm, + down), mgf = force against the ZERO tare
+      const o = sample(w, ['t', 'd', 'x', 'mgf'], s);
+      if (o.type === 'C' && o.d !== 1 && o.d !== -1) return { type: 'BAD', line: s };
+      return o;
+    }
     case 'HELLO': {
       const kv = keyValues(w.slice(2));
       return { type: 'HELLO', device: w[1], fw: kv.fw, proto: Number(kv.proto) };
@@ -64,13 +71,13 @@ export function parseLine(line) {
       return { type: 'OK', cmd: w[1], rest: w.slice(2).join(' '), ...numbers(keyValues(w.slice(2))) };
     case 'DONE': {
       const kv = numbers(keyValues(w.slice(2)));
-      if (w[1] === 'PRESS' && !RUN_FIELDS.every((k) => Number.isInteger(kv[k]))) return { type: 'BAD', line: s };
+      if ((w[1] === 'PRESS' || w[1] === 'FORCE') && !RUN_FIELDS.every((k) => Number.isInteger(kv[k]))) return { type: 'BAD', line: s };
       return { type: 'DONE', cmd: w[1], ...kv };
     }
     case 'ERR': {
       // ERR <cmd> <reason> [k=v ...]; a PRESS run that ended in an error carries n, lost, missed
       const kv = numbers(keyValues(w.slice(3)));
-      if (w[1] === 'PRESS' && 'n' in kv && !RUN_FIELDS.every((k) => Number.isInteger(kv[k]))) return { type: 'BAD', line: s };
+      if ((w[1] === 'PRESS' || w[1] === 'FORCE') && 'n' in kv && !RUN_FIELDS.every((k) => Number.isInteger(kv[k]))) return { type: 'BAD', line: s };
       return { type: 'ERR', cmd: w[1], reason: w[2] ?? '', detail: w.slice(3).join(' '), ...kv };
     }
     case 'RETREAT_DONE':
@@ -108,6 +115,9 @@ export const LIMITS = {
   count: [1, 100],
   raiseUm: [1, 20000],
   holdMs: [50, 5000],
+  forceSpeedUmS: [10, 200],   // FORCE (DESIGN 3.6.1): slow, the load cell must not lag the travel
+  forceLimitGf: [20, 200],    // turn-around force; the run faults OVERLOAD above it + 20 gf
+  forceStepUm: [2, 100],      // travel grid of the C samples
 };
 
 function check(name, v, [lo, hi]) {
@@ -133,6 +143,9 @@ export const cmd = {
   stream: (on) => `STREAM ${on ? 1 : 0}`,
   press: (speedUmS, fstopGf = 150, count = 1) =>
     `PRESS ${check('속도', speedUmS, LIMITS.speedUmS)} ${check('F_stop', fstopGf, LIMITS.fstopGf)} ${check('횟수', count, LIMITS.count)}`,
+  /** force curve: press at speed to F_limit, release to the start; C samples every step µm (and 2 gf) */
+  force: (speedUmS = 100, limitGf = 100, stepUm = 10) =>
+    `FORCE ${check('속도', speedUmS, LIMITS.forceSpeedUmS)} ${check('F_limit', limitGf, LIMITS.forceLimitGf)} ${check('간격', stepUm, LIMITS.forceStepUm)}`,
   raise: (um) => `RAISE ${check('올림', um, LIMITS.raiseUm)}`,
   hold: (ms) => `HOLD ${check('창', ms, LIMITS.holdMs)}`,
   lcal: (ngf) => `LCAL ${check('이득', ngf, [1, 10000000])}`,

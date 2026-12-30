@@ -76,3 +76,84 @@ export function drawChart(canvas, series, axes) {
     g.stroke();
   });
 }
+
+// ---------------------------------------------------------------- force curve (FORCE), dark style
+export const FC_COLORS = {
+  bg: '#202124', frame: '#e8e8e8', grid: 'rgba(255,255,255,0.09)', text: '#a9abb0',
+  press: '#5aa9f5', release: '#f0716f', initial: '#b48cf0', bottom: '#5aa9f5',
+};
+
+/**
+ * Force against travel like the reference chart: dark plot, x 0–4.5 mm, y 0–80 gf (axes from
+ * forcecurve.forceAxes), press (누르기) and release (떼기) lines, × markers at 시작압 and 바닥압.
+ * Lines are clipped to the plot (the turn-around above the y range runs off the top, as in the
+ * reference).  The legend is HTML next to the canvas.
+ * @param {{press: Array<{x,f}>, release: Array<{x,f}>}} curve
+ * @param {{initial?: {x,f}, bottom?: {x,f}}} marks
+ * @param {{xMax, yMax, xTicks, yTicks}} axes
+ */
+export function drawForceCurve(canvas, curve, marks, axes) {
+  const C = FC_COLORS;
+  const dpr = globalThis.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 640;
+  const h = canvas.clientHeight || 320;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = C.bg;
+  g.fillRect(0, 0, w, h);
+  const pad = { l: 48, r: 28, t: 12, b: 28 };
+  const X = (v) => pad.l + (v / axes.xMax) * (w - pad.l - pad.r);
+  const Y = (v) => h - pad.b - (v / axes.yMax) * (h - pad.t - pad.b);
+  g.font = '12px system-ui, "Noto Sans KR", sans-serif';
+  g.lineWidth = 1;
+  g.strokeStyle = C.grid;
+  g.setLineDash([2, 3]);
+  g.fillStyle = C.text;
+  g.textAlign = 'center';
+  for (const v of axes.xTicks) {
+    g.beginPath(); g.moveTo(X(v), pad.t); g.lineTo(X(v), h - pad.b); g.stroke();
+    g.fillText(`${v.toFixed(1)}mm`, X(v), h - pad.b + 17);
+  }
+  g.textAlign = 'right';
+  for (const v of axes.yTicks) {
+    g.beginPath(); g.moveTo(pad.l, Y(v)); g.lineTo(w - pad.r, Y(v)); g.stroke();
+    g.fillText(`${v}gf`, pad.l - 6, Y(v) + 4);
+  }
+  g.setLineDash([]);
+  g.textAlign = 'left';
+  g.save();
+  g.beginPath();
+  g.rect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
+  g.clip();
+  const line = (pts, color) => {
+    if (!pts?.length) return;
+    g.strokeStyle = color;
+    g.lineWidth = 1.8;
+    g.lineJoin = 'round';
+    g.beginPath();
+    pts.forEach((p, k) => (k ? g.lineTo(X(p.x), Y(p.f)) : g.moveTo(X(p.x), Y(p.f))));
+    g.stroke();
+  };
+  line(curve.release, C.release);   // press on top, as in the reference
+  line(curve.press, C.press);
+  const cross = (m, color) => {
+    if (!m || !Number.isFinite(m.x) || !Number.isFinite(m.f)) return;
+    const cx = X(m.x);
+    const cy = Y(m.f);
+    g.strokeStyle = color;
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.moveTo(cx - 5, cy - 5); g.lineTo(cx + 5, cy + 5);
+    g.moveTo(cx + 5, cy - 5); g.lineTo(cx - 5, cy + 5);
+    g.stroke();
+  };
+  cross(marks?.initial, C.initial);
+  cross(marks?.bottom, C.bottom);
+  g.restore();
+  if (!curve.press?.length) {
+    g.fillStyle = C.text;
+    g.fillText('데이터 없음', pad.l + 12, pad.t + 20);
+  }
+}

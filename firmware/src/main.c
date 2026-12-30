@@ -81,12 +81,14 @@ void cmd_rx_byte(uint8_t c)
     }
 }
 
-/* stream lines (S / F / M) are bulk: they are refused first when the ring fills, so replies,
- * FAULT and terminal lines still get through; the app counts refusals (lost= in DONE PRESS) */
+/* stream lines (S / F / M / B, and the force-curve C) are bulk: they are refused first when the ring
+ * fills, so replies, FAULT and terminal lines still get through; the app counts refusals (lost= in
+ * DONE PRESS / DONE FORCE) */
 static int out_line(void *ctx, const char *line)
 {
     (void)ctx;
-    bool bulk = (line[0] == 'S' || line[0] == 'F' || line[0] == 'M' || line[0] == 'B') && line[1] == ' ';
+    bool bulk = (line[0] == 'S' || line[0] == 'F' || line[0] == 'M' || line[0] == 'B' || line[0] == 'C') &&
+                line[1] == ' ';
     return cdc_line(line, bulk);
 }
 

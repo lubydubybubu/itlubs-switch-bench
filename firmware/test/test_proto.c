@@ -22,6 +22,12 @@ int main(void)
     const char *words[] = {"HELLO", "STATUS", "ZERO", "STOP", "HB", "CARD"};
     for (unsigned i = 0; i < 6; i++) { CHECK(proto_parse(words[i]).id > CMD_BAD); CHECK(!strcmp(proto_parse(words[i]).name, words[i])); }
     CHECK_EQ(proto_parse("RAISE 10000").id, CMD_RAISE);
+    c = proto_parse("FORCE");
+    CHECK_EQ(c.id, CMD_FORCE); CHECK_EQ(c.nargs, 0); CHECK(!strcmp(c.name, "FORCE"));
+    c = proto_parse("FORCE 100 100 10");
+    CHECK_EQ(c.id, CMD_FORCE); CHECK_EQ(c.nargs, 3); CHECK_EQ(c.arg[2], 10);
+    CHECK_EQ(proto_parse("FORCE 1 2 3 4").id, CMD_BAD);
+    CHECK_EQ(proto_parse("FORCE 1.5").id, CMD_BAD);
     CHECK_EQ(proto_parse("HOLD 200").id, CMD_HOLD);
     CHECK_EQ(proto_parse("STREAM 1").id, CMD_STREAM);
     CHECK_EQ(proto_parse("LCAL 466000").id, CMD_LCAL);

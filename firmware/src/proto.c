@@ -5,6 +5,7 @@ static const struct { const char *w; cmd_id_t id; int min, max; } CMDS[] = {
     {"HELLO", CMD_HELLO, 0, 0}, {"STATUS", CMD_STATUS, 0, 0}, {"HOME", CMD_HOME, 0, 0},
     {"ZERO", CMD_ZERO, 0, 0},
     {"PRESS", CMD_PRESS, 1, 3},   /* speed_um_s [fstop_gf] [count] */
+    {"FORCE", CMD_FORCE, 0, 3},   /* [speed_um_s] [flimit_gf] [step_um]: force curve, press + release */
     {"RAISE", CMD_RAISE, 1, 1},   /* um up */
     {"HOLD", CMD_HOLD, 1, 1},     /* window ms */
     {"STOP", CMD_STOP, 0, 0}, {"CLEAR", CMD_CLEAR, 0, 0}, {"HB", CMD_HB, 0, 0}, {"CARD", CMD_CARD, 0, 0},

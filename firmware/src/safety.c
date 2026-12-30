@@ -22,6 +22,7 @@ fault_t safety_check(const safety_cfg_t *c, const safety_in_t *in)
     if (in->lc_present) {
         if (in->lc_age_us > c->drdy_timeout_us || in->lc_rail) return FAULT_LOADCELL;
         if (in->force_mgf > c->overload_mgf) return FAULT_OVERLOAD;
+        if (in->force_cap_mgf > 0 && in->force_mgf > in->force_cap_mgf) return FAULT_OVERLOAD;
     }
     if (in->enc_warn || in->enc_mismatch_nm > c->enc_mismatch_nm) return FAULT_ENCODER;
     if (in->homed) {

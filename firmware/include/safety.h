@@ -8,7 +8,7 @@ typedef enum {
     FAULT_ESTOP,        /* e-stop loop open (driver already off in hardware) */
     FAULT_LIMIT_UP,     /* upper limit switch outside homing */
     FAULT_LIMIT_DN,     /* lower limit switch */
-    FAULT_OVERLOAD,     /* force above the overload limit (250 gf) */
+    FAULT_OVERLOAD,     /* force above the overload limit (250 gf, or a FORCE run's F_limit + 20 gf) */
     FAULT_LOADCELL,     /* ADS1220 DRDY silent > 5 ms or code at the rail */
     FAULT_ENCODER,      /* AS5311 field warning or A/B vs SSI mismatch > 4 um */
     FAULT_SOFTLIMIT,    /* outside the travel range (homed) */
@@ -45,6 +45,7 @@ typedef struct {
     int32_t stub_z_nm;
     bool lc_present;
     int32_t force_mgf;
+    int32_t force_cap_mgf;      /* > 0: a run's own overload limit below overload_mgf (FORCE: F_limit + 20 gf) */
     uint32_t lc_age_us;
     bool lc_rail;
     bool enc_warn;

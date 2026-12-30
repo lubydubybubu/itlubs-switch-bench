@@ -12,9 +12,9 @@ make -C test            # 호스트 시험
 |---|---|---|
 | `include/board.h` | 핀 배치(DESIGN 7.2, `pcb/tools/gen_sch.py`와 같음), 리드·마이크로스텝·엔코더 상수, U2 축 변환, TMC2209 설정 | |
 | `src/zaxis.c` | 사다리꼴 속도 프로파일(엔코더 좌표, nm), 50 kHz 스텝 틱, 1 kHz 엔코더 폐루프(적분 보정, 추종 오차) | `test_zaxis` |
-| `src/safety.c` | 안전 규칙: 비상 정지, 리밋, 과부하 250 gf, DRDY 5 ms, 엔코더 경고·불일치 4 µm, 소프트 리밋, 원점 전 2 mm, 스텁 위 0.5 mm에서 1 mm/s, 추종 오차, 시간 제한, 하트비트, USB 분리(VBUS), 감시 지연(OVERDUE) | `test_safety` |
+| `src/safety.c` | 안전 규칙: 비상 정지, 리밋, 과부하 250 gf(FORCE 중에는 F_limit + 20 gf), DRDY 5 ms, 엔코더 경고·불일치 4 µm, 소프트 리밋, 원점 전 2 mm, 스텁 위 0.5 mm에서 1 mm/s, 추종 오차, 시간 제한, 하트비트, USB 분리(VBUS), 감시 지연(OVERDUE) | `test_safety` |
 | `src/proto.c` | 줄 단위 명령 해석, 바이트 → 줄 조립(넘친 줄은 버림) | `test_proto` |
-| `src/app.c` | 상태 기계: 원점 잡기, 접촉 영점, 누름 반복, 올림, 정지점 평균, 고장 처리, 스트림 | `test_app`(가상 스테이지·스위치·로드셀) |
+| `src/app.c` | 상태 기계: 원점 잡기, 접촉 영점, 누름 반복, 포스 커브(누르기·떼기, `C` 샘플), 올림, 정지점 평균, 고장 처리, 스트림 | `test_app`(가상 스테이지·스위치·로드셀) |
 | `src/lcell.c` | ADS1220 폴링 순서 전체(`lcell_poll`: 캡처 → 전송 → 그 뒤 TIM2로 나이), 전송 실패·오버캡처 수. main.c는 레지스터·SPI 접근만 줌 | `test_lcell`(가짜 TIM2·SPI) |
 | `src/tmc2209.c` | TMC2209 UART 쓰기 데이터그램과 CRC | `test_tmc` |
 | `src/as5311.c` | AS5311 SSI 24비트 프레임 해석(위치, OCF/COF/LIN/MagINC/MagDEC, 짝수 패리티) | `test_drivers` |
@@ -42,6 +42,7 @@ make -C test            # 호스트 시험
 | `HOME` | 위 리밋으로 원점: 2 mm/s로 올라가 스위치 → 0.5 mm 내려옴 → 0.1 mm/s로 다시 → z = 0 → 0.3 mm 내려와 스위치를 놓음 | `OK HOME` … `DONE HOME` |
 | `ZERO` | 스텁 높이를 무효로 하고, 1 mm/s로 min(z+5 mm, −0.3 mm)까지 올라가 100 ms 쉰 뒤 하중 없이 영점(tare). 첫 영점이 과부하 기준(tare0)이 되고, 다음 영점이 그와 20 gf 넘게 다르면 거절. 그 뒤 0.2 mm/s로 내려가 3 gf 접촉 = 스텁 높이, 0.5 mm 위로. 로드셀이 건강하지 않으면 거절 | `OK ZERO` … `DONE ZERO stub=<nm>` 또는 `ERR ZERO tare_shift f=<mgf>` / `no_contact` / `loadcell` |
 | `PRESS v [fstop] [n]` | 지금 높이에서 v µm/s(1–1000)로 F_stop gf(기본 150, 10–240)까지 누르고 제자리로, n회(1–100, 기본 1). 범위는 받은 단위 그대로 검사 | `OK PRESS …` 뒤 끝 줄은 꼭 하나: `DONE PRESS n=<완료> lost=<버린 줄> missed=<놓친 DRDY>`, `ERR PRESS no_fstop n=… lost=… missed=…`(남은 횟수 취소, 위로 돌아간 뒤), `ERR PRESS stopped n=…`(STOP), 또는 `FAULT …` |
+| `FORCE [v] [flimit] [step]` | 포스 커브(DESIGN 3.6.1). 허가는 PRESS와 같음(원점, 유효한 영점, 건강한 로드셀). 지금 높이(영점 접촉보다 0.3 mm 위 이상)에서 v µm/s(10–200, 기본 100)로 내려가 F_limit gf(20–200, 기본 100)에서 멈추고 같은 속도로 시작 높이까지 올라옴. 그동안 `C` 줄: 방향마다 첫 힘, 이동이 step µm(2–100, 기본 10) 격자의 다음 칸에 들어갈 때, 힘이 2 gf 바뀔 때. **FORCE 동안 과부하 한계 = F_limit + 20 gf**(넘으면 `FAULT OVERLOAD`, 걸림, 1 mm 물러남). 이 한계는 걸린 고장과 함께 남아 STOP 뒤의 `CLEAR`도 그 한계로, 그리고 과부하가 걸린 순간의 이득·영점으로 원시 코드에서 다시 계산한 힘으로 다시 보고(하중이 남으면 `ERR CLEAR OVERLOAD`; 나중의 재교정이 하중을 감출 수 없음), 성공한 CLEAR나 고장 없이 끝난 FORCE가 내림. 범위는 받은 단위 그대로 검사 | `OK FORCE v=<nm/s> flimit=<mgf> step=<nm> cap=<mgf>` 뒤 끝 줄은 꼭 하나: `DONE FORCE n=<C 줄> lost=<버린 줄> missed=<놓친 DRDY>`, `ERR FORCE no_limit n=…`(영점 아래 5 mm까지 F_limit 없음, 돌아온 뒤), `ERR FORCE stopped n=…`(STOP), 또는 `FAULT …`. 인자 오류: `ERR FORCE speed`/`flimit`/`step`/`start_too_low` |
 | `RAISE um` | um만큼 위로(손이 들어갈 자리, ≤ 20 mm) | `OK RAISE` |
 | `HOLD ms` | U2 Bx/By/Bz를 ms(50–5000) 동안 평균 | `HOLD n=<세트> bx=<nT> by=<nT> bz=<nT>` |
 | `STOP` | 움직임만 멈춤: 감속 정지, 누름 반복 취소. 고장이면 드라이버를 끄고 물러나기도 즉시 멈춤. **고장을 지우지 않음** | `OK STOP` 또는 `OK STOP fault=<고장>` |
@@ -50,17 +51,17 @@ make -C test            # 호스트 시험
 | `CARD` | 카드를 다시 읽음(카드를 바꾼 뒤): U2를 다시 찾고 EEPROM을 읽음. 무장 중(물러나기 포함)이면 `ERR CARD busy st=…`, 카드 작업이 이미 있으면 `ERR CARD busy card` | `CARD sn=SB000042 u1=MT9102ET u2=0/1 u2_found=0/1 sens=<µV/mT> zero=<코드> gain=<ppm> die=<µm>` 또는 `CARD none status=<상태> u2_found=0/1` |
 | `CARDSET serial u1 u2 sens zero gain die` | 카드 EEPROM 쓰기(`authorize()`: IDLE, 고장·무장·카드 작업 없음): serial 0–999999(sn = `SB` + 6자리), u1 1 = MT9102ET / 2 = MT9101ET, u2 0/1(U2 실장), sens 1–65535 µV/mT, zero 0–4095, gain 500000–2000000 ppm, die 0–5000 µm. 쓴 뒤 다시 읽어 비교 | `OK CARDSET` + `CARD …` 또는 `ERR CARDSET serial`/`u1`/`u2`/`u1_cal`/`u2_gain`/`die`(인자), `ERR CARDSET absent`/`bus`/`bad_crc`(쓰기), `ERR CARDSET cancelled fault`/`detached`(시작 전에 고장·분리) |
 | `STREAM 0/1` | 쉬는 동안에도 샘플 줄을 보냄(누름·영점 중에는 늘 보냄) | `OK STREAM 1` |
-| `LCAL ngf` | 로드셀 이득(ngf/코드, 공칭 466000) | `OK LCAL …` |
+| `LCAL ngf` | 로드셀 이득(ngf/코드, 공칭 466000). 힘 기준을 바꾸므로 `authorize()`를 거침: IDLE이고 걸린 고장·무장·카드 작업이 없을 때만(FORCE 중이나 과부하가 걸린 동안에는 `ERR LCAL busy st=…` / `fault=…`) | `OK LCAL …` |
 
 잘못된 명령: `ERR <명령> bad_args`, 바쁠 때: `ERR <명령> busy st=<상태>`, 카드 작업 중: `ERR <명령> busy card`.
 
 **카드 작업과 움직임은 겹치지 않습니다.** `CARD`/`CARDSET`이 받아들여지면 그 요청은 끝날 때까지(`CARD …`/`ERR CARDSET …` 줄) 벤치를 예약합니다: 움직이는 명령과 HOLD는 모두 `ERR <명령> busy card`. 시작 전에 고장이 걸리거나 USB가 빠지면 요청은 취소됩니다(`ERR CARD(SET) cancelled …`). main.c는 무장 중에는 카드 작업을 시작하지도 진행하지도 않습니다.
 
-**허가(authorization)**: 움직이는 명령(HOME, ZERO, PRESS, RAISE)과 HOLD는 모두 한 술어(`app.c authorize()`)를 거칩니다: IDLE이고 무장 안 됨, 걸린 고장 없음(`ERR <명령> fault=<고장>`), 그리고 명령마다 원점(`not_homed`), 유효한 영점(`not_zeroed`), 건강한 로드셀(`loadcell`). 상태는 둘뿐입니다.
+**허가(authorization)**: 움직이는 명령(HOME, ZERO, PRESS, FORCE, RAISE), 기준을 바꾸는 명령(ZERO = 영점, LCAL = 이득, CARDSET = 카드 교정값)과 HOLD는 모두 한 술어(`app.c authorize()`)를 거칩니다: IDLE이고 무장 안 됨, 걸린 고장 없음(`ERR <명령> fault=<고장>`), 그리고 명령마다 원점(`not_homed`), 유효한 영점(`not_zeroed`), 건강한 로드셀(`loadcell`). 상태는 둘뿐입니다.
 - `latched`: 일어난 고장의 집합. STOP은 지우지 않고 CLEAR만 지웁니다(위). 비어 있지 않으면 FAULT.
 - `zero_valid`: PRESS를 허가하는 영점. 성공한 ZERO만 켜고, 모든 고장, 로드셀 이상(DRDY 5 ms 침묵, SPI 실패, 레일: 쉬는 동안에도), HOME, 그리고 받아들여진 모든 ZERO 시작이 끕니다.
 
-과부하는 첫 영점 뒤에는 무장 여부와 상관없이 늘 봅니다(쉬는 동안 누가 로드셀을 눌러도 FAULT). 영점·누름 중의 `LOADCELL`·`OVERLOAD`는 1 mm 물러납니다.
+과부하는 첫 영점 뒤에는 무장 여부와 상관없이 늘 봅니다(쉬는 동안 누가 로드셀을 눌러도 FAULT). 영점·누름·포스 커브 중의 `LOADCELL`·`OVERLOAD`는 1 mm 물러납니다.
 
 **안전한 복구**: 고장 줄을 보면 (1) 필요하면 `STOP`(물러나기 중단), (2) 원인을 없앰(비상 정지 복귀, 하중 제거, 로드셀 배선), (3) `CLEAR` — `ERR CLEAR <고장>`이면 원인이 아직 있습니다, (4) 영점이 무효이므로 `ZERO`(UNHOMED·SOFTLIMIT·ENCODER 뒤에는 `HOME`부터). 물러난 뒤에도 하중이 남으면 CLEAR가 거절되고 아무것도 움직일 수 없습니다: 손으로 원인을 없애거나 전원을 껐다 켭니다. 첫 영점(tare0)이 리셋 때까지 남으므로, 로드셀이 20 gf 넘게 흐르면 ZERO가 `tare_shift`로 거절되고 전원을 껐다 켜야 합니다.
 
@@ -72,9 +73,10 @@ make -C test            # 호스트 시험
 - `F <t_us> <code> <mgf>`: ADS1220 결과. DRDY 캡처 시각과 함께.
 - `M <t_us> <bx> <by> <bz>`: U2 정지 모드 결과(XYZ, 8×, 250 Hz), 벤치 축, nT. t는 **Z 변환 가운데** = INT − 100 µs. X는 그보다 400 µs, Y는 200 µs 앞입니다(DESIGN 3.3).
 - `B <t_us> <bz>`: U2 누름 모드 결과(Z만, 4×, 1 kHz). 영점·누름 중에는 `M` 대신 이것만 나옵니다. t = INT − 50 µs. `HOLD`는 `M` 세트만 셉니다.
+- `C <t_us> <d> <x_nm> <mgf>`: 포스 커브 샘플(`FORCE` 중). t = 힘의 DRDY 캡처 시각, d = 1 누르기 / −1 떼기, x = ZERO 접촉점(3 gf)에서의 이동(nm, 아래가 +; 그 틱의 엔코더), mgf = ZERO 영점 기준 힘.
 - `FAULT <이름> z=<nm> f=<mgf>`: 고장. 드라이버가 꺼집니다. 영점·누름 중의 `LOADCELL`·`OVERLOAD`면 1 mm 물러납니다. 물러나는 동안에도 비상 정지, 리밋, 소프트 리밋, 추종 오차, 시간 제한, 하트비트를 봅니다.
 - `RETREAT_DONE z=<nm>` / `RETREAT_ABORT <고장> z=<nm>`: 물러나기 끝 / 위 검사 중 하나로 중단(드라이버 꺼짐, 그 고장도 걸림).
-- 샘플 줄(`S`, `F`, `M`, `B`)은 TX 링이 3/4 차면 먼저 버려집니다. 답과 고장 줄은 남은 1/4로 갑니다. 버린 줄 수는 `DONE PRESS lost=`와 `STATUS lost=`에 나옵니다.
+- 샘플 줄(`S`, `F`, `M`, `B`, `C`)은 TX 링이 3/4 차면 먼저 버려집니다. 답과 고장 줄은 남은 1/4로 갑니다. 버린 줄 수는 `DONE PRESS lost=`, `DONE FORCE lost=`와 `STATUS lost=`에 나옵니다. `FORCE` 중에도 `S`/`F`/`B`가 PRESS처럼 나옵니다.
 
 페이지가 `F`와 `M`/`B`의 시각으로 `S`의 위치를 보간합니다(DESIGN 7.3).
 

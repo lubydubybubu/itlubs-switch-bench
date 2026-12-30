@@ -45,7 +45,7 @@ jobs:
     runs-on: [self-hosted, infra]
     steps:
       - uses: actions/checkout@v4
-      - name: host tests (Z profile and encoder loop, safety rules, line protocol, bench state machine on a simulated stage, TMC2209 datagrams)
+      - name: host tests (Z profile and encoder loop, safety rules incl. the FORCE cap, line protocol, bench state machine on a simulated stage incl. the FORCE curve run, TMC2209 datagrams)
         run: make -C firmware/test
       - name: STM32G474 build (-Werror)
         working-directory: firmware
@@ -53,7 +53,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           pio run
   web:
-    # web/: protocol against the firmware formats, press analysis (knees, counts, nominal mT), wobble, virtual board end to end, static page rules (CSP, no inline scripts, no external URLs, no .mjs)
+    # web/: protocol against the firmware formats, press analysis (knees, counts, nominal mT), force curve (시작압 / 바닥압 on synthetic linear, tactile and noisy curves, CSV), wobble, virtual board end to end incl. FORCE, static page rules (CSP, no inline scripts, no external URLs, no .mjs)
     runs-on: [self-hosted, infra]
     steps:
       - uses: actions/checkout@v4

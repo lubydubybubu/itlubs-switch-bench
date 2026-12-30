@@ -2,6 +2,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
 
 #define ACC_NMPS2        20000000   /* 20 mm/s^2 */
 #define HOME_FAST_NMPS   2000000
@@ -20,6 +21,20 @@
 #define PRESS_FSTOP_MAX_GF 240
 #define RAISE_NMPS       2000000
 #define RETREAT_NM       1000000
+/* force curve (FORCE, DESIGN 3.6.1): slow enough that the ADS1220 (1000 SPS, ~3 conversions of
+ * filter delay) lags the travel by < 1 um, and that the stop at F_limit overshoots < 1 um (~4 gf on
+ * a hard bottom at 0.1 mm/s, well inside FORCE_CAP_MARGIN) */
+#define FORCE_V_UMS      100        /* default 0.1 mm/s */
+#define FORCE_VMIN_UMS   10
+#define FORCE_VMAX_UMS   200
+#define FORCE_LIMIT_GF   100
+#define FORCE_LIMIT_MIN_GF 20
+#define FORCE_LIMIT_MAX_GF 200      /* + FORCE_CAP_MARGIN stays below the 250 gf overload */
+#define FORCE_STEP_UM    10
+#define FORCE_STEP_MIN_UM 2         /* about one A/B count (1.95 um) */
+#define FORCE_STEP_MAX_UM 100
+#define FORCE_DF_MGF     2000       /* also a sample per 2 gf: the vertical contact and bottom-out parts */
+#define FORCE_CAP_MARGIN_MGF 20000  /* above F_limit + 20 gf the run faults OVERLOAD (latched, retreat) */
 #define LC_NGF_DEFAULT   466000     /* nominal: 500 g at 1 mV/V, ratiometric (REFP0 = excitation), gain 128 -> 1.07 M codes; LCAL sets the calibrated value */
 
 static void outf(app_t *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -35,13 +50,13 @@ static void outf(app_t *a, const char *fmt, ...)
 
 const char *state_name(state_t s)
 {
-    static const char *const n[] = {"IDLE", "HOMING", "ZEROING", "PRESSING", "MOVING", "FAULT"};
+    static const char *const n[] = {"IDLE", "HOMING", "ZEROING", "PRESSING", "MOVING", "FORCE", "FAULT"};
     return (unsigned)s <= ST_FAULT ? n[s] : "?";
 }
 
 static int32_t z_now(const app_t *a) { return a->homed ? a->last.enc_nm - a->home_enc_nm : a->last.enc_nm; }
 static int32_t to_enc(const app_t *a, int32_t z) { return a->homed ? z + a->home_enc_nm : z; }
-static bool contact_state(const app_t *a) { return a->st == ST_ZEROING || a->st == ST_PRESSING; }
+static bool contact_state(const app_t *a) { return a->st == ST_ZEROING || a->st == ST_PRESSING || a->st == ST_FORCE; }
 
 /* ---------------------------------------------------------------- arming
  * The driver is enabled and steps are emitted only between arm() and disarm(). arm() re-bases the
@@ -65,6 +80,7 @@ static void disarm(app_t *a)
 
 static void finish(app_t *a)
 {
+    if (!a->latched) a->ovl_cap_mgf = 0;   /* a run's lower overload threshold ends with it, never with a latch */
     disarm(a);
     a->st = ST_IDLE;
     a->phase = 0;
@@ -110,10 +126,56 @@ static void press_end(app_t *a, const char *err)
     else outf(a, "DONE PRESS n=%ld lost=%lu missed=%lu", (long)a->press_done, lost, missed);
 }
 
+static void force_end(app_t *a, const char *err)
+{
+    unsigned long lost = (unsigned long)(a->drops - a->press_drops0);
+    unsigned long missed = (unsigned long)(a->last.lc_missed - a->press_missed0);
+    if (err) outf(a, "ERR FORCE %s n=%lu lost=%lu missed=%lu", err, (unsigned long)a->fc_n, lost, missed);
+    else outf(a, "DONE FORCE n=%lu lost=%lu missed=%lu", (unsigned long)a->fc_n, lost, missed);
+}
+
+/* travel from the ZERO contact (+ down), nm */
+static int32_t fc_travel(const app_t *a) { return a->stub_z_nm - z_now(a); }
+
+static int32_t floor_div(int32_t x, int32_t d) { return x >= 0 ? x / d : -((-x + d - 1) / d); }
+
+/* One force-curve sample: C <t_us> <dir> <travel_nm> <mgf>, dir 1 = press, -1 = release.  t is the
+ * DRDY capture time of the force; the travel is the encoder at this tick (<= 1 ms apart, < 0.2 um
+ * at 0.2 mm/s). */
+static void fc_emit(app_t *a, int dir)
+{
+    int32_t x = fc_travel(a);
+    outf(a, "C %lu %d %ld %ld", (unsigned long)a->last.lc_t_us, dir, (long)x, (long)a->force_mgf);
+    a->fc_n++;
+    a->fc_last_x_nm = x;
+    a->fc_last_mgf = a->force_mgf;
+    a->fc_any = true;
+}
+
+/* Sampling rule: the first fresh force in a direction, then each time the travel enters the next
+ * cell of the fixed step grid in the direction of motion, or the force moved FORCE_DF_MGF since the
+ * last sample (the steep contact and bottom-out parts, where the travel hardly changes). */
+static void fc_sample(app_t *a, int dir)
+{
+    if (!a->last.lc_new || a->last.lc_err) return;
+    if (!a->fc_any) { fc_emit(a, dir); return; }
+    int32_t cell = floor_div(fc_travel(a), a->fc_step_nm);
+    int32_t last = floor_div(a->fc_last_x_nm, a->fc_step_nm);
+    int32_t df = a->force_mgf - a->fc_last_mgf;
+    if (df < 0) df = -df;
+    if ((dir > 0 ? cell > last : cell < last) || df >= FORCE_DF_MGF) fc_emit(a, dir);
+}
+
 /* Every fault goes through here: it is latched (only CLEAR removes it), and it invalidates the
  * touch-off.  An encoder fault also drops the homed frame. */
 static void latch(app_t *a, fault_t f)
 {
+    if (f == FAULT_OVERLOAD && !(a->latched & (1u << FAULT_OVERLOAD))) {
+        a->ovl_ref_valid = true;            /* the references the trip was measured against */
+        a->ovl_ngf_per_code = a->lc_ngf_per_code;
+        a->ovl_tare = a->lc_tare;
+        a->ovl_tare0 = a->lc_tare0_set ? a->lc_tare0 : a->lc_tare;
+    }
     a->latched |= 1u << f;
     if (a->fault == FAULT_NONE) a->fault = f;
     a->zero_valid = false;
@@ -184,6 +246,7 @@ static safety_in_t safety_input(const app_t *a)
      * at all times (armed or not) once an unloaded reference exists and the data are fresh */
     in.lc_present = s->lc_present && ((a->armed && contact_state(a)) || (lc_healthy(a) && a->lc_tare0_set));
     in.force_mgf = a->lc_tare0_set && a->force0_mgf > a->force_mgf ? a->force0_mgf : a->force_mgf;
+    in.force_cap_mgf = a->ovl_cap_mgf;
     in.lc_age_us = s->lc_age_us;
     in.lc_rail = s->lc_err || s->lc_raw >= 0x7FFFFF || s->lc_raw <= -0x800000;
     in.enc_warn = s->enc_warn;
@@ -212,7 +275,18 @@ static bool still_present(const app_t *a, fault_t f)
         if (!lc_healthy(a)) return true;            /* cannot show it is unloaded */
         int32_t fm = a->force_mgf;
         if (a->lc_tare0_set && a->force0_mgf > fm) fm = a->force0_mgf;
-        return fm > a->cfg.overload_mgf;
+        if (a->ovl_ref_valid) {
+            /* latched: the raw code against the gain and tares of the trip, whatever was set since */
+            int64_t r = a->last.lc_raw;
+            int64_t f1 = (r - a->ovl_tare) * a->ovl_ngf_per_code / 1000000;
+            int64_t f2 = (r - a->ovl_tare0) * a->ovl_ngf_per_code / 1000000;
+            int64_t m = f1 > f2 ? f1 : f2;
+            if (m > fm) fm = m > INT32_MAX ? INT32_MAX : (int32_t)m;
+        }
+        /* the threshold that tripped (a FORCE cap stays latched with the fault), not just 250 gf */
+        int32_t lim = a->cfg.overload_mgf;
+        if (a->ovl_cap_mgf > 0 && a->ovl_cap_mgf < lim) lim = a->ovl_cap_mgf;
+        return fm > lim;
     }
     case FAULT_ENCODER:
         return s->enc_warn ||
@@ -295,6 +369,9 @@ void app_line(app_t *a, const char *line)
         outf(a, "OK STREAM %d", a->stream);
         return;
     case CMD_LCAL:
+        /* changes the force reference: like ZERO, only idle with nothing latched, armed or queued
+         * (a recalibration must never hide a latched overload or move a running FORCE's limit) */
+        if (!authorize(a, &c, 0)) return;
         if (c.arg[0] < 1 || c.arg[0] > 10000000) { outf(a, "ERR LCAL range"); return; }
         a->lc_ngf_per_code = c.arg[0];
         outf(a, "OK LCAL %ld", (long)c.arg[0]);
@@ -306,6 +383,7 @@ void app_line(app_t *a, const char *line)
             press_end(a, "stopped");
         }
         a->press_left = 0;
+        if (a->st == ST_FORCE) force_end(a, "stopped");
         if (a->st == ST_FAULT) {
             /* STOP stops motion (a retreat ends here); it never clears a fault: that is CLEAR */
             disarm(a);
@@ -342,6 +420,8 @@ void app_line(app_t *a, const char *line)
             a->start_enc_nm = a->last.enc_nm;
         }
         a->latched = 0;
+        a->ovl_cap_mgf = 0;
+        a->ovl_ref_valid = false;             /* cleared with the fault it belonged to: idle is back to 250 gf */
         a->fault = FAULT_NONE;
         a->st = ST_IDLE;
         outf(a, "OK CLEAR");
@@ -399,6 +479,35 @@ void app_line(app_t *a, const char *line)
         a->press_drops0 = a->drops;
         a->press_missed0 = a->last.lc_missed;
         move_to(a, a->stub_z_nm - PRESS_DEPTH_NM, a->press_v);
+        return;
+    }
+    case CMD_FORCE: {
+        /* the same authorization as PRESS: homed, a valid touch-off (the travel origin and the tare),
+         * a healthy load cell, idle with nothing latched */
+        if (!authorize(a, &c, NEED_HOMED | NEED_ZERO | NEED_LC)) return;
+        int32_t v_um = c.nargs > 0 ? c.arg[0] : FORCE_V_UMS;
+        int32_t lim_gf = c.nargs > 1 ? c.arg[1] : FORCE_LIMIT_GF;
+        int32_t step_um = c.nargs > 2 ? c.arg[2] : FORCE_STEP_UM;
+        if (v_um < FORCE_VMIN_UMS || v_um > FORCE_VMAX_UMS) { outf(a, "ERR FORCE speed"); return; }
+        if (lim_gf < FORCE_LIMIT_MIN_GF || lim_gf > FORCE_LIMIT_MAX_GF) { outf(a, "ERR FORCE flimit"); return; }
+        if (step_um < FORCE_STEP_MIN_UM || step_um > FORCE_STEP_MAX_UM) { outf(a, "ERR FORCE step"); return; }
+        if (z_now(a) < a->stub_z_nm + 300000) { outf(a, "ERR FORCE start_too_low"); return; }
+        a->fc_v = v_um * 1000;
+        a->fc_limit_mgf = lim_gf * 1000;
+        a->ovl_cap_mgf = a->fc_limit_mgf + FORCE_CAP_MARGIN_MGF;
+        a->fc_step_nm = step_um * 1000;
+        a->fc_top_nm = z_now(a);
+        a->fc_any = false;
+        a->fc_failed = false;
+        a->fc_n = 0;
+        a->st = ST_FORCE;
+        a->phase = 0;
+        arm(a);
+        outf(a, "OK FORCE v=%ld flimit=%ld step=%ld cap=%ld", (long)a->fc_v, (long)a->fc_limit_mgf, (long)a->fc_step_nm,
+             (long)(a->fc_limit_mgf + FORCE_CAP_MARGIN_MGF));
+        a->press_drops0 = a->drops;
+        a->press_missed0 = a->last.lc_missed;
+        move_to(a, a->stub_z_nm - PRESS_DEPTH_NM, a->fc_v);
         return;
     }
     case CMD_RAISE: {
@@ -537,6 +646,34 @@ static void step_states(app_t *a)
             }
         }
         break;
+    case ST_FORCE:
+        if (a->phase == 0) {                       /* press */
+            fc_sample(a, 1);
+            if (a->force_mgf >= a->fc_limit_mgf) {
+                /* stop now, as PRESS: at <= 0.2 mm/s that is < 0.2 um per ms */
+                zaxis_halt(&a->z);
+                zaxis_sync(&a->z, s->enc_nm);
+                if (s->lc_new && a->fc_last_mgf != a->force_mgf) fc_emit(a, 1);   /* the turning point */
+                a->phase = 1;
+            } else if (!a->z.moving) {
+                a->fc_failed = true;               /* F_limit not reached 5 mm below the contact */
+                a->phase = 1;
+            }
+        } else if (a->phase == 1) {
+            if (!a->z.moving) {
+                a->phase = 2;
+                a->fc_any = false;                 /* the release starts with a sample at the bottom */
+                move_to(a, a->fc_top_nm, a->fc_v);
+            }
+        } else {                                   /* release to the start height */
+            fc_sample(a, -1);
+            if (!a->z.moving) {
+                bool failed = a->fc_failed;
+                finish(a);
+                force_end(a, failed ? "no_limit" : NULL);
+            }
+        }
+        break;
     case ST_MOVING:
         if (!a->z.moving) finish(a);
         break;
@@ -610,7 +747,7 @@ void app_tick_1ms(app_t *a, const sensors_t *s)
         }
     }
 
-    if (a->stream || a->st == ST_PRESSING || a->st == ST_ZEROING) {
+    if (a->stream || contact_state(a)) {
         outf(a, "S %lu %ld %u", (unsigned long)s->t_us, (long)z_now(a), s->hall);
         if (s->lc_new) outf(a, "F %lu %ld %ld", (unsigned long)s->lc_t_us, (long)s->lc_raw, (long)a->force_mgf);
         if (s->u2_new && s->u2_xyz)
@@ -622,7 +759,7 @@ void app_tick_1ms(app_t *a, const sensors_t *s)
 
 tmag_mode_t app_u2_mode(const app_t *a)
 {
-    return (a->st == ST_PRESSING || a->st == ST_ZEROING) ? TMAG_PRESS : TMAG_REST;
+    return contact_state(a) ? TMAG_PRESS : TMAG_REST;
 }
 
 static void card_line(app_t *a)
