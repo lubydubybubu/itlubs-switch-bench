@@ -60,7 +60,7 @@ jobs:
       - name: node tests
         run: node --test web/test/
   pcb:
-    # KiCad boards (pcb/): generated schematics up to date, ERC and DRC (kicad-cli 9 on the runner)
+    # KiCad boards (pcb/): generated schematics up to date, ERC and DRC (kicad-cli 9 on the runner), renders made from the committed boards
     runs-on: [self-hosted, infra]
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +69,19 @@ jobs:
         run: |
           python3 tools/gen_sch.py
           git diff --exit-code -- '*.kicad_sch'
+      - name: renders in pcb/renders/ made from the committed boards (render.sh writes SOURCES.txt)
+        working-directory: pcb
+        run: |
+          fail=0
+          for f in */*.kicad_pcb; do
+            b=$(basename "$f" .kicad_pcb)
+            grep -q "  $f\$" renders/SOURCES.txt || { echo "::error::$f not in renders/SOURCES.txt: run pcb/render.sh"; fail=1; }
+            for v in top bottom iso; do
+              [ -s "renders/$b-$v.png" ] || { echo "::error::renders/$b-$v.png missing: run pcb/render.sh"; fail=1; }
+            done
+          done
+          sha256sum --strict -c renders/SOURCES.txt || { echo "::error::a board changed since its renders: run pcb/render.sh and commit pcb/renders/"; fail=1; }
+          exit $fail
       - name: ERC (errors fail)
         working-directory: pcb
         run: |

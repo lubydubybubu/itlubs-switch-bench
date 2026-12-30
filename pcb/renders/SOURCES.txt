@@ -1,0 +1,2 @@
+098d76b67b478fcdf36ccfccb310dc20b87e39024f71920d0818ceb8cdd5f5f0  sensor-card/sensor-card.kicad_pcb
+c15ddadcbba15f967e1c11b95141430f6c35948b098074790d78db9d76cf615a  main-board/main-board.kicad_pcb

@@ -8,10 +8,24 @@
 DESIGN.md              설계 (원리, 부품, 정확도 예산, 비용)
 sim/                   자석 시뮬레이션 (magpylib), sim/README.md
 cad/                   3D 모델 (CadQuery), STL/STEP, 렌더
+pcb/                   센서 카드와 메인 보드 (KiCad 9), 렌더는 pcb/renders/, pcb/README.md
 firmware/              메인 보드 펌웨어 뼈대 (PlatformIO, STM32G474), firmware/README.md
 web/                   측정 페이지 뼈대 (Web Serial, 가상 장치), index.html을 브라우저로 엶
 tech-debt-tracker.md   알려진 한계와 후속 작업
 ```
+
+## 보드 렌더
+
+`pcb/render.sh`(kicad-cli 9 3D 렌더)가 만든 그림입니다. 보드를 고치면 다시 돌려야 CI가 통과합니다.
+
+| | 윗면 | 밑면 | 비스듬히 |
+|---|---|---|---|
+| 메인 보드 (100 × 80 mm, 4층) | ![메인 보드 윗면](pcb/renders/main-board-top.png) | ![메인 보드 밑면](pcb/renders/main-board-bottom.png) | ![메인 보드 비스듬히](pcb/renders/main-board-iso.png) |
+| 센서 카드 (22 × 22 mm, 2층) | ![센서 카드 윗면](pcb/renders/sensor-card-top.png) | ![센서 카드 밑면](pcb/renders/sensor-card-bottom.png) | ![센서 카드 비스듬히](pcb/renders/sensor-card-iso.png) |
+
+- 메인 보드(윗면 기준): 가운데 STM32G474, 왼쪽 위 USB-C, 왼쪽 TPS54202 벅과 ME6211 ×2, 오른쪽 위 12 V 단자와 TPS26600 eFuse, 그 아래 TMC2209 Z 드라이버, 오른쪽 가장자리 모터·비상 정지·리밋 커넥터, 아래 ADS1220 로드셀과 센서 카드·NTC 커넥터.
+- 센서 카드 윗면: 가운데 U1 MT9102ET 자리(3D 모델이 없어 패드만 보임). 바깥 검은 띠는 기준 고리 자리라 구리·마스크가 없음.
+- 센서 카드 밑면: U2 TMAG5273, U3 EEPROM, 디커플링, J1 JST-SH 6핀.
 
 ## 검사 (CI와 같음)
 

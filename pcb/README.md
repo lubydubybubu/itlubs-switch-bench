@@ -9,7 +9,18 @@
 
 MCU 핀 배치는 `DESIGN.md` 7.2와 `firmware/include/board.h`와 같아야 합니다.
 
-상태: 두 보드 모두 ERC 오류 0, DRC(모든 심각도, 회로도 일치 포함) 위반 0, 연결 안 된 곳 0입니다. CI `pcb` 잡이 이 상태를 지킵니다(회로도가 생성기와 같은지, ERC 오류, DRC 오류와 미연결).
+상태: 두 보드 모두 ERC 오류 0, DRC(모든 심각도, 회로도 일치 포함) 위반 0, 연결 안 된 곳 0입니다. CI `pcb` 잡이 이 상태를 지킵니다(회로도가 생성기와 같은지, ERC 오류, DRC 오류와 미연결, 렌더가 지금 보드에서 나왔는지).
+
+## 렌더 (`renders/`)
+
+| | 윗면 | 밑면 | 비스듬히 |
+|---|---|---|---|
+| 메인 보드 | ![메인 보드 윗면](renders/main-board-top.png) | ![메인 보드 밑면](renders/main-board-bottom.png) | ![메인 보드 비스듬히](renders/main-board-iso.png) |
+| 센서 카드 | ![센서 카드 윗면](renders/sensor-card-top.png) | ![센서 카드 밑면](renders/sensor-card-bottom.png) | ![센서 카드 비스듬히](renders/sensor-card-iso.png) |
+
+센서 카드 윗면의 U1 MT9102ET는 3D 모델이 없어 패드만 보입니다. 바깥 검은 띠(8–11 mm)는 기준 고리 자리라 구리·마스크가 없습니다.
+
+`./render.sh`가 두 보드를 kicad-cli 9로 그립니다(윗면, 밑면, `--rotate -45,0,45 --perspective`; 1600 × 1200, quality high, 불투명 배경; 약 1분 30초). pngquant/optipng가 있으면 쓰고, 없으면 Pillow로 256색 팔레트로 줄입니다. 그린 보드 파일의 sha256을 `renders/SOURCES.txt`에 적고, CI `pcb` 잡은 그림을 픽셀 비교하지 않고 `sha256sum -c renders/SOURCES.txt`로 확인합니다. 보드를 고친 뒤 `./render.sh`를 다시 돌려 그림과 `SOURCES.txt`를 함께 커밋하세요.
 
 ## 다시 만들기
 
