@@ -37,7 +37,7 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q cadquery==2.8.0
-      - name: geometry checks (in step with sim/results.json, KS-20 card 1.2 mm at -5.0 mm with U1 top / U2 bottom and peg holes, insertable from below, pusher on axis, keep-out distances incl. main board, every printed part has a print entry and fits the H2D bed, all-pair overlaps in 29 poses)
+      - name: geometry checks (in step with sim/results.json, KS-20 card 1.2 mm at -5.0 mm with U1 top / U2 bottom and peg holes, insertable from below, pusher on axis, keep-out distances incl. main board, every printed part has a print entry and fits the H2D bed, printed-frame position loop (strip covers the travel, lead screw in the tip plane, thermal mismatch <= 1 um/K, LM8UU keep-out), all 52 fasteners modelled (thread engagement, host bore and wall, head seat, hex-key access, per-joint count), all-pair overlaps incl. fasteners in 29 poses)
         working-directory: cad
         run: ../.venv/bin/python rig.py --check
   firmware:

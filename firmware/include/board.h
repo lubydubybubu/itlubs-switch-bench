@@ -36,9 +36,10 @@
 #define LIMIT_ACTIVE_LEVEL 0
 
 /* ---------------------------------------------------------------- mechanics (DESIGN 3.1) */
-#define Z_LEAD_NM          1000000   /* 1 mm lead */
-#define Z_USTEPS_PER_REV   3200      /* 200 full steps x 1/16 */
-#define Z_PM_PER_USTEP     312500    /* 312.5 nm */
+#define Z_LEAD_NM          2000000   /* T8x2 lead screw, 2 mm lead (printed-frame Z, DESIGN 6.1) */
+#define Z_USTEPS_PER_REV   6400      /* 200 full steps x 1/32: keeps 312.5 nm per ustep */
+#define Z_PM_PER_USTEP     312500    /* 312.5 nm = Z_LEAD_NM / Z_USTEPS_PER_REV */
+_Static_assert((long long)Z_LEAD_NM * 1000 / Z_USTEPS_PER_REV == Z_PM_PER_USTEP, "lead / microsteps != ustep size");
 #define ENC_NM_PER_COUNT_X8 15625    /* AS5311 A/B: 2 mm / 1024 = 1953.125 nm (x8 to stay integer) */
 #define ENC_POLE_NM        2000000   /* AS5311 pole pair */
 #define ENC_SSI_BITS       12        /* in-pole absolute position, 488 nm/code */
@@ -55,10 +56,11 @@
 
 /* ---------------------------------------------------------------- TMC2209 (UART address 0: MS1 = MS2 = GND)
  * VREF is tied to GND on the board, so the driver is unusable until GCONF selects the internal
- * reference: GCONF = pdn_disable | mstep_reg_select (i_scale_analog = 0), MRES = 1/16. Current
- * (Rsense 0.11 ohm, VSENSE = 0): I_rms ~ (CS + 1) / 32 x 1.77 A.  NEMA11 at ~0.67 A -> IRUN 11,
- * IHOLD 5.  Placeholders until the motor is chosen. */
+ * reference: GCONF = pdn_disable | mstep_reg_select (i_scale_analog = 0), MRES = 1/32. Current
+ * (Rsense 0.11 ohm, VSENSE = 0): I_rms ~ (CS + 1) / 32 x 1.77 A.  20 mm pancake NEMA17 (1.0 A
+ * rated) run at ~0.66 A -> IRUN 11, IHOLD 5 (cooler motor, less stray field).  Placeholders until
+ * the motor is bought. */
 #define TMC_GCONF       0x000000C0u
 #define TMC_IHOLD_IRUN  ((6u << 16) | (11u << 8) | 5u)
-#define TMC_CHOPCONF    0x14000053u   /* reset value with MRES = 4 (1/16) */
+#define TMC_CHOPCONF    0x13000053u   /* reset value with MRES = 3 (1/32) */
 #define TMC_UART_BAUD   115200
