@@ -1,7 +1,6 @@
 name: ci
-# Jobs run on the owner's self-hosted runner (labels
-# self-hosted / infra); nothing here uses GitHub-hosted minutes. Python
-# packages go into a job-local venv; KiCad, PlatformIO, node and java are the runner's own.
+# All jobs run on GitHub-hosted runners (ubuntu-24.04); every tool is installed in the job:
+# Python packages from pip, KiCad 9 from the KiCad PPA, PlatformIO from pip. Read-only token.
 # Docs-only changes skip build/test; the secret scan (secrets.yml) has no paths filter.
 on:
   push:
@@ -18,9 +17,12 @@ permissions:
 jobs:
   sim:
     # magnet model (sim/): analytic cross-check + range checks
-    runs-on: [self-hosted, infra]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: venv (magpylib, numpy)
         run: |
           python3 -m venv .venv
@@ -30,9 +32,12 @@ jobs:
         run: ../.venv/bin/python magnet_sim.py --check
   cad:
     # CadQuery model (cad/): dimensions in step with DESIGN.md / sim, keep-out distances, no overlaps
-    runs-on: [self-hosted, infra]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: venv (cadquery 2.8.0)
         run: |
           python3 -m venv .venv
@@ -41,29 +46,45 @@ jobs:
         working-directory: cad
         run: ../.venv/bin/python rig.py --check
   firmware:
-    # firmware/: host tests (ASan/UBSan) and the STM32G474 build (PlatformIO in ~/.local/bin on the runner)
-    runs-on: [self-hosted, infra]
+    # firmware/: host tests (ASan/UBSan) and the STM32G474 build (PlatformIO from pip)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: host tests (Z profile and encoder loop, safety rules incl. the FORCE cap, line protocol, bench state machine on a simulated stage incl. the FORCE curve run, TMC2209 datagrams)
         run: make -C firmware/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+      - name: PlatformIO
+        run: pip install -q platformio
       - name: STM32G474 build (-Werror)
         working-directory: firmware
-        run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          pio run
+        run: pio run
   web:
     # web/: protocol against the firmware formats, press analysis (knees, counts, nominal mT), force curve (시작압 / 바닥압 on synthetic linear, tactile and noisy curves, CSV), wobble, virtual board end to end incl. FORCE, static page rules (CSP, no inline scripts, no external URLs, no .mjs)
-    runs-on: [self-hosted, infra]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
       - name: node tests
         run: node --test web/test/
   pcb:
-    # KiCad boards (pcb/): generated schematics up to date, ERC and DRC (kicad-cli 9 on the runner), renders made from the committed boards
-    runs-on: [self-hosted, infra]
+    # KiCad boards (pcb/): generated schematics up to date, ERC and DRC (KiCad 9 from the KiCad PPA), renders made from the committed boards (SOURCES.txt sha256, no re-render)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: KiCad 9 (kicad-cli, pcbnew python module, symbol and footprint libraries)
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-9.0-releases
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends kicad kicad-symbols kicad-footprints
+          kicad-cli version
       - name: schematics match tools/gen_sch.py
         working-directory: pcb
         run: |

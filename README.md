@@ -40,4 +40,20 @@ node --test web/test/                 # 페이지 시험 (node 18 이상)
 
 페이지는 빌드가 없습니다. `web/`을 로컬 서버로 열면 됩니다(예: `python3 -m http.server -d web`, Web Serial은 Chrome/Edge 데스크톱). 보드 없이도 '가상 장치'로 흐름을 볼 수 있습니다.
 
-CI(`.github/workflows/ci.yml`)는 오너의 self-hosted 러너에서 돌고, 비밀값 검사(`secrets.yml`, gitleaks)는 모든 푸시에서 돕니다.
+CI(`.github/workflows/ci.yml`)는 GitHub 호스팅 러너에서 돌고, 비밀값 검사(`secrets.yml`, gitleaks)는 main 푸시와 PR 갱신마다(문서만 바뀌어도) 돕니다.
+
+## 라이선스
+
+| 범위 | 라이선스 |
+|---|---|
+| 코드: `firmware/`, `web/`, `sim/`, `pcb/tools/`, `pcb/render.sh`, 렌더 도구 `cad/render.py`·`cad/render.sh`·`cad/label.py`, CI | MIT ([LICENSE](LICENSE)) |
+| 설계물: `pcb/`(회로도, 보드, 심볼·풋프린트, fab 출력, 렌더)와 `cad/`(CadQuery 모델 `rig.py`·`params.py`, `out/`의 STL/STEP·표, 렌더 그림) | CERN-OHL-P-2.0 ([pcb/LICENSE](pcb/LICENSE), [cad/LICENSE](cad/LICENSE)) |
+
+외부 부품 모델·라이브러리 출처(이 저장소에 포함하지 않고 참조하거나, 빌드 때 내려받음):
+
+- KiCad 표준 심볼·풋프린트·3D 모델(`${KICAD9_SYMBOL_DIR}`, `${KICAD9_3DMODEL_DIR}`): KiCad Libraries, CC-BY-SA 4.0(라이브러리를 써서 만든 설계물에는 적용하지 않는 예외 조항 포함). 회로도 안의 심볼 사본과 보드 렌더의 3D 모델이 여기서 옵니다.
+- `pcb/lib/switchbench.pretty`의 KS-20 풋프린트: 치수는 Gateron KS-20 도면과 KiCad SOT-23, marbastlib `SW_MX_HE` 배치를 참고해 새로 그림.
+- 펌웨어: PlatformIO `framework-stm32cubeg4`가 빌드 때 내려받으며 저장소에 넣지 않음. STM32G4 HAL/LL 드라이버 BSD-3-Clause, CMSIS(Arm Core, ST 디바이스 헤더) Apache-2.0, ST USB Device 라이브러리 ST SLA0044(Ultimate Liberty: ST 마이크로컨트롤러에서만 사용 허용). 펌웨어 바이너리를 배포할 때는 이 조건이 함께 적용됩니다.
+- 시뮬·CAD 의존성(pip로 설치, PyPI 메타데이터 기준): magpylib BSD-3-Clause, numpy BSD-3-Clause(휠에 0BSD·MIT·CC0-1.0 구성 요소 포함), CadQuery Apache-2.0, cadquery-ocp Apache-2.0 그리고 OCCT LGPL-2.1-only WITH OCCT-exception-1.0. CAD 렌더(`cad/render.sh`)는 Blender(GPL-2.0-or-later)와 Pillow(MIT-CMU)를 도구로만 씀.
+- 배선 도구 Freerouting 1.9(GPL-3.0)은 도구로만 쓰고 포함하지 않음.
+- 부품 이름·상표(Gateron, Bambu Lab, STMicroelectronics, TI 등)는 각 소유자의 것입니다.
